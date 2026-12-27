@@ -1368,8 +1368,7 @@ public partial class MainWindow : Window
 
     private async Task ShowAboutAsync(UpdateCheckResult? known)
     {
-        var about = new AboutDialog(RootGrid.XamlRoot, _settings, () => _muxing || _busy, ApplyUpdateAsync, known);
-        about.SetTheme(RootGrid.ActualTheme);
+        var about = new AboutWindow(this, RootGrid.ActualTheme, _settings, () => _muxing || _busy, ApplyUpdateAsync, known);
         await about.ShowAsync();
     }
 
