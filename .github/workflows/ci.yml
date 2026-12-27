@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: read
+  id-token: write
 
 jobs:
   build:
@@ -24,3 +25,78 @@ jobs:
 
       - name: Test
         run: dotnet test BatchMuxer.sln -c Release -p:Platform=x64 --no-build
+
+      - name: Publish win-x64
+        run: dotnet publish src/BatchMuxer.App/BatchMuxer.App.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained true -o artifacts/publish
+
+      - name: Azure login (main pushes only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: azure/login@v3
+        with:
+          client-id: 279ed538-cae3-4126-b135-802441078312
+          tenant-id: 1c2fb260-9f5d-4e07-835e-2d77192dce2b
+          subscription-id: df55fdae-4936-4809-8263-1a247d615f3f
+
+      - name: Sign published executables (main pushes only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: https://eus.codesigning.azure.net/
+          signing-account-name: dataspike
+          certificate-profile-name: dataspike
+          files-folder: artifacts/publish
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Verify signatures (main pushes only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: |
+          $exes = @(Get-ChildItem -Path artifacts/publish -Filter *.exe -Recurse -File)
+          if ($exes.Count -eq 0) { throw "No .exe files found in artifacts/publish." }
+          $failed = $false
+          foreach ($exe in $exes) {
+            $sig = Get-AuthenticodeSignature -FilePath $exe.FullName
+            $signer = $sig.SignerCertificate.Subject
+            $timestamper = $sig.TimeStamperCertificate.Subject
+            Write-Host ("File: {0}" -f $exe.FullName.Substring((Resolve-Path artifacts/publish).Path.Length + 1))
+            Write-Host ("  Status: {0}" -f $sig.Status)
+            Write-Host ("  Signer: {0}" -f $signer)
+            Write-Host ("  Timestamper: {0}" -f $timestamper)
+            if ($sig.Status -ne 'Valid' -or $signer -notlike '*CN=Andrew Rostad*' -or $null -eq $sig.TimeStamperCertificate) {
+              Write-Host "  RESULT: FAILED"
+              $failed = $true
+            } else {
+              Write-Host "  RESULT: OK"
+            }
+          }
+          Write-Host "Timestamp server requested: http://timestamp.acs.microsoft.com"
+          if ($failed) { throw "One or more executables are not validly signed by CN=Andrew Rostad with a timestamp." }
+
+      - name: Package and checksum
+        shell: pwsh
+        run: |
+          $out = "artifacts/package"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          $zip = Join-Path $out "BatchMuxer-win-x64.zip"
+          Compress-Archive -Path artifacts/publish/* -DestinationPath $zip -Force
+          function Write-Sha256($path, $dest) {
+            $hash = (Get-FileHash -Algorithm SHA256 -Path $path).Hash.ToLowerInvariant()
+            "$hash  $(Split-Path $path -Leaf)" | Set-Content -Path $dest -Encoding ascii
+          }
+          Write-Sha256 $zip "$zip.sha256"
+          Get-ChildItem -Path artifacts/publish -Filter *.exe -Recurse -File | ForEach-Object {
+            $rel = $_.FullName.Substring((Resolve-Path artifacts/publish).Path.Length + 1) -replace '[\/]', '_'
+            Copy-Item $_.FullName (Join-Path $out $rel)
+            Write-Sha256 $_.FullName (Join-Path $out "$rel.sha256")
+          }
+          Get-ChildItem $out | ForEach-Object { Write-Host $_.Name }
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: BatchMuxer-win-x64
+          path: artifacts/package/
+          if-no-files-found: error

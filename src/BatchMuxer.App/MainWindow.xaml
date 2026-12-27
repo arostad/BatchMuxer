@@ -62,7 +62,25 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBox Grid.Column="0" x:Name="ShowBox" Header="Show" PlaceholderText="Seinfeld" TextChanged="Settings_Changed" />
-            <TextBox Grid.Column="1" x:Name="YearBox" Header="IMDb year" PlaceholderText="1989" TextChanged="Settings_Changed" InputScope="Number" />
+            <Grid Grid.Column="1" ColumnSpacing="4">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <TextBlock Grid.Row="0" Grid.ColumnSpan="3" Text="IMDb year" Style="{StaticResource BodyStrongTextBlockStyle}" Margin="0,0,0,4" />
+                <TextBox Grid.Row="1" Grid.Column="0" x:Name="YearBox" PlaceholderText="1989" TextChanged="Settings_Changed" InputScope="Number" MinWidth="56" />
+                <Button Grid.Row="1" Grid.Column="1" x:Name="LookupButton" Content="Lookup" Click="Lookup_Click" ToolTipService.ToolTip="Look up the IMDb premiere year for the show name" />
+                <Button Grid.Row="1" Grid.Column="2" x:Name="ImdbPickButton" Content="IMDb ▾" ToolTipService.ToolTip="Pick another IMDb match" Visibility="Collapsed">
+                    <Button.Flyout>
+                        <MenuFlyout x:Name="ImdbCandidatesFlyout" Placement="Bottom" />
+                    </Button.Flyout>
+                </Button>
+            </Grid>
             <TextBox Grid.Column="2" x:Name="TagBox" Header="Quality tag" PlaceholderText="4k" TextChanged="Settings_Changed" />
             <ComboBox Grid.Column="3" x:Name="OriginalBox" Header="Original language" HorizontalAlignment="Stretch" SelectionChanged="Settings_Changed">
                 <ComboBoxItem Content="Off" />

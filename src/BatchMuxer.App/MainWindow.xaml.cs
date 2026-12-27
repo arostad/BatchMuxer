@@ -23,15 +23,10 @@ public sealed class EpisodeItem
 
     public string Label => EpisodeItem.LabelFor(Source);
 
-    public string Display =>
-        Source.Season is int s && Source.Episode is int e
-            ? $"S{s:00}E{e:00}  {Source.ReleaseName}"
-            : Source.ReleaseName;
+    public string Display => EpisodeLabels.Format(Source.Season, Source.Episode, Source.ReleaseName, "  ");
 
     public static string LabelFor(EpisodeSource source) =>
-        source.Season is int s && source.Episode is int e
-            ? $"S{s:00}E{e:00} {source.ReleaseName}"
-            : source.ReleaseName;
+        EpisodeLabels.Format(source.Season, source.Episode, source.ReleaseName);
 }
 
 public sealed class TrackRow
@@ -64,6 +59,9 @@ public partial class MainWindow : Window
     private AppWindow? _appWindow;
     private bool _loading = true;
     private bool _busy;
+    private readonly ImdbYearLookup _imdb = new();
+    private CancellationTokenSource? _imdbCts;
+    private bool _applyingLookup;
 
     public MainWindow()
     {
@@ -195,6 +193,11 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (!_applyingLookup && (ReferenceEquals(sender, YearBox) || ReferenceEquals(sender, ShowBox)))
+        {
+            _imdbCts?.Cancel();
+        }
+
         ReadSettingsFromUi();
         ReplanAll();
         SettingsStore.Save(_settings);
@@ -268,6 +271,8 @@ public partial class MainWindow : Window
             return;
         }
 
+        var loaded = false;
+
         _busy = true;
         Progress.Visibility = Visibility.Visible;
         Progress.IsIndeterminate = true;
@@ -278,7 +283,9 @@ public partial class MainWindow : Window
 
         try
         {
+            _imdbCts?.Cancel();
             _scan = await Task.Run(() => ReleaseInfoWriter.Scan(path));
+            loaded = true;
             var runner = new MkvMergeRunner(Rules.MkvMergePath);
             var mkvmerge = runner.Locate();
 
@@ -345,6 +352,11 @@ public partial class MainWindow : Window
             Progress.IsIndeterminate = false;
             Progress.Visibility = Visibility.Collapsed;
             _busy = false;
+        }
+
+        if (loaded && _scan is not null)
+        {
+            await LookUpYearForLoadedFolderAsync(_scan);
         }
     }
 
@@ -690,6 +702,139 @@ public partial class MainWindow : Window
             RequestedTheme = RootGrid.ActualTheme,
         };
         await dialog.ShowAsync();
+    }
+
+    private async void Lookup_Click(object sender, RoutedEventArgs e)
+    {
+        var title = ShowBox.Text.Trim();
+        if (title.Length == 0 && _scan is not null)
+        {
+            title = ShowTitleDetector.Detect(_scan.DroppedRoot, _scan.Episodes.Select(x => x.ReleaseName))?.Title ?? string.Empty;
+        }
+
+        if (title.Length == 0)
+        {
+            LookupButton.Content = "Lookup";
+            ToolTipService.SetToolTip(YearBox, "Enter the show name first.");
+            return;
+        }
+
+        await RunImdbLookupAsync(title, PreferSeries(), filenameYear: null, updateShowName: false);
+    }
+
+    private async Task LookUpYearForLoadedFolderAsync(SeasonScan scan)
+    {
+        var detected = ShowTitleDetector.Detect(scan.DroppedRoot, scan.Episodes.Select(x => x.ReleaseName));
+        var title = detected?.Title;
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            title = ShowBox.Text.Trim();
+        }
+
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return;
+        }
+
+        var preferSeries = scan.Episodes.Any(x => x.Season is not null && x.Episode is not null);
+        await RunImdbLookupAsync(title, preferSeries, detected?.Year, updateShowName: detected is not null);
+    }
+
+    private bool PreferSeries() =>
+        _scan is null || _scan.Episodes.Count == 0 || _scan.Episodes.Any(x => x.Season is not null && x.Episode is not null);
+
+    private async Task RunImdbLookupAsync(string title, bool preferSeries, int? filenameYear, bool updateShowName)
+    {
+        _imdbCts?.Cancel();
+        var cts = new CancellationTokenSource();
+        _imdbCts = cts;
+        LookupButton.IsEnabled = false;
+        try
+        {
+            var ranked = await _imdb.LookupAsync(title, preferSeries, cts.Token);
+            if (cts.IsCancellationRequested || !ReferenceEquals(_imdbCts, cts))
+            {
+                return;
+            }
+
+            var resolved = ImdbYearLookup.ResolveYear(ranked, title, preferSeries, filenameYear);
+            _applyingLookup = true;
+            try
+            {
+                if (updateShowName && !string.Equals(ShowBox.Text.Trim(), title, StringComparison.Ordinal))
+                {
+                    ShowBox.Text = title;
+                }
+
+                if (resolved is int year)
+                {
+                    YearBox.Text = year.ToString(CultureInfo.InvariantCulture);
+                }
+            }
+            finally
+            {
+                _applyingLookup = false;
+            }
+
+            ReadSettingsFromUi();
+            ReplanAll();
+            SettingsStore.Save(_settings);
+            ShowImdbCandidates(ImdbYearLookup.PlausibleCandidates(ranked, title));
+        }
+        catch (OperationCanceledException)
+        {
+            // A newer folder or lookup replaced this one.
+        }
+        finally
+        {
+            if (ReferenceEquals(_imdbCts, cts))
+            {
+                LookupButton.IsEnabled = true;
+            }
+        }
+    }
+
+    private void ShowImdbCandidates(IReadOnlyList<ImdbCandidate> candidates)
+    {
+        ImdbCandidatesFlyout.Items.Clear();
+        var distinct = candidates
+            .GroupBy(c => (ImdbYearLookup.NormalizeTitle(c.Title), c.Year, c.IsSeries))
+            .Select(g => g.First())
+            .Take(8)
+            .ToList();
+        if (distinct.Count < 2)
+        {
+            ImdbPickButton.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        foreach (var candidate in distinct)
+        {
+            var item = new MenuFlyoutItem { Text = candidate.DisplayText };
+            item.Click += (_, _) =>
+            {
+                _applyingLookup = true;
+                try
+                {
+                    YearBox.Text = candidate.Year.ToString(CultureInfo.InvariantCulture);
+                    if (string.IsNullOrWhiteSpace(ShowBox.Text))
+                    {
+                        ShowBox.Text = candidate.Title;
+                    }
+                }
+                finally
+                {
+                    _applyingLookup = false;
+                }
+
+                ReadSettingsFromUi();
+                ReplanAll();
+                SettingsStore.Save(_settings);
+            };
+            ImdbCandidatesFlyout.Items.Add(item);
+        }
+
+        ImdbPickButton.Visibility = Visibility.Visible;
     }
 
     private static Microsoft.UI.Xaml.Documents.Hyperlink Link(string text, string url)
