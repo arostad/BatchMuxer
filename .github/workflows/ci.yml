@@ -29,6 +29,19 @@ jobs:
       - name: Publish win-x64
         run: dotnet publish src/BatchMuxer.App/BatchMuxer.App.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained true -o artifacts/publish
 
+      - name: Remove existing signatures before signing (main pushes only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: |
+          # Vendor-signed helpers (e.g. Windows App SDK RestartAgent.exe) can keep their original
+          # signature when re-signed, so strip existing signatures first.
+          $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" | Sort-Object FullName | Select-Object -Last 1 -ExpandProperty FullName
+          Get-ChildItem -Path artifacts/publish -Filter *.exe -Recurse -File | ForEach-Object {
+            if ((Get-AuthenticodeSignature -FilePath $_.FullName).Status -ne 'NotSigned') {
+              & $signtool remove /s $_.FullName | Out-Host
+              Write-Host ("Stripped signature: {0} -> {1}" -f $_.Name, (Get-AuthenticodeSignature -FilePath $_.FullName).Status)
+            }
+          }
       - name: Azure login (main pushes only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: azure/login@v3
