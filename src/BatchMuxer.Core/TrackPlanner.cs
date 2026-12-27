@@ -169,7 +169,7 @@ public static class TrackPlanner
 
         if (config.PreferSrtOverPgs)
         {
-            foreach (var group in subs.GroupBy(s => (s.Category, Rule: s.Rule?.NamePattern ?? string.Empty)))
+            foreach (var group in subs.GroupBy(s => (s.Category, Key: PreferenceGroupKey(s.Category, s.Rule, s.Track))))
             {
                 if (!group.Any(s => IsSrt(s.Track)))
                 {
@@ -489,7 +489,49 @@ public static class TrackPlanner
             return SubtitleCategory.Sdh;
         }
 
-        return SubtitleCategory.Standard;
+        // A named English extra (for example "Notes About Nothing") keeps its name and sorts after SDH,
+        // the same as a track matched by a custom rule.
+        return IsGenericStandardSubtitleName(name) ? SubtitleCategory.Standard : SubtitleCategory.Custom;
+    }
+
+    /// <summary>
+    /// Words that, alone or combined, make up a plain "standard English" subtitle name. Any other word
+    /// means the name identifies a distinct extra track.
+    /// </summary>
+    private static readonly HashSet<string> GenericSubtitleWords = new(StringComparer.Ordinal)
+    {
+        "english", "eng", "en",
+        "us", "uk", "united", "states", "kingdom",
+        "srt", "subrip", "pgs", "hdmv", "vobsub", "ass", "ssa", "utf", "8", "text",
+        "full", "standard", "regular", "default", "normal", "subtitles", "subtitle", "subs",
+    };
+
+    internal static bool IsGenericStandardSubtitleName(string? name)
+    {
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return true;
+        }
+
+        var chars = name.ToLowerInvariant().Select(ch => char.IsLetterOrDigit(ch) ? ch : ' ').ToArray();
+        var words = new string(chars).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        return words.All(GenericSubtitleWords.Contains);
+    }
+
+    /// <summary>
+    /// Prefer-SRT grouping: Forced, Standard and SDH group by category. Custom tracks group by their
+    /// custom rule pattern, or by normalized track name for automatically detected named extras, so a
+    /// named extra is only replaced by an SRT of the same name.
+    /// </summary>
+    private static string PreferenceGroupKey(SubtitleCategory category, CustomTrackRule? rule, MkvTrack track)
+    {
+        if (category != SubtitleCategory.Custom)
+        {
+            return string.Empty;
+        }
+
+        var key = rule is not null ? rule.NamePattern : track.Properties.TrackName;
+        return key?.Trim().ToLowerInvariant() ?? string.Empty;
     }
 
     private static int CategoryOrder(SubtitleCategory c) => c switch

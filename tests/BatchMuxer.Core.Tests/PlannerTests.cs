@@ -204,10 +204,10 @@ public class PlannerTests
 
         var noRules = new MuxRuleConfig();
         var without = PlanEpisode("S03E01", noRules);
-        // Without the custom rule the track is just another standard English subtitle, so its name is cleared.
+        // Without the custom rule the named extra is still detected by its non-generic name, so it keeps its name.
         var notes = without.After.Single(t => t.SourceId == 38);
-        Assert.Equal(SubtitleCategory.Standard, notes.Category);
-        Assert.Null(notes.Name);
+        Assert.Equal(SubtitleCategory.Custom, notes.Category);
+        Assert.Equal("Notes About Nothing", notes.Name);
     }
 
     [Fact]
