@@ -14,11 +14,14 @@ public sealed class AppSettings
 
     public MuxRuleConfig Rules { get; set; } = MuxRuleConfig.CreateDefault();
 
-    /// <summary>Optional default base output folder for newly loaded seasons. Null/empty: &lt;season folder&gt;\MUXED.</summary>
+    /// <summary>Optional default base output folder for newly loaded seasons. Null/empty: &lt;parent of season folder&gt;\MUXED.</summary>
     public string? DefaultOutputFolder { get; set; }
 
     /// <summary>Check for updates when the app starts.</summary>
     public bool CheckForUpdatesAtLaunch { get; set; } = true;
+
+    /// <summary>Warn after loading a folder when episode numbers between E01 and the last episode are missing. Default on.</summary>
+    public bool WarnOnMissingEpisodes { get; set; } = true;
 
     /// <summary>Maximum number of mux jobs to run concurrently (1..4). Default is 3.</summary>
     public int MaxConcurrentJobs { get; set; } = DefaultConcurrentJobs;

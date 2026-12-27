@@ -14,6 +14,9 @@ public sealed class SeasonMuxItem
 
     /// <summary>Quality tag for this episode's output name; null uses the naming config's tag.</summary>
     public string? QualityTagOverride { get; init; }
+
+    /// <summary>Before-pane keep/drop overrides for this episode, keyed by source track id; null when none.</summary>
+    public IReadOnlyDictionary<int, bool>? TrackOverrides { get; init; }
 }
 
 public sealed class SeasonMuxResult
@@ -74,6 +77,7 @@ public sealed class SeasonMuxer
         var canceled = false;
         var itemPercents = new double[total];
         var sync = new object();
+        var createdDirs = new CreatedOutputDirectories();
 
         double ComputeOverallLocked()
         {
@@ -198,8 +202,8 @@ public sealed class SeasonMuxer
                     }
 
                     var output = ReleaseInfoWriter.EpisodeOutputPath(droppedRoot, rules.Naming, season, episode, item.Source.EpisodeEnd, item.QualityTagOverride);
-                    Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-                    var plan = TrackPlanner.Plan(item.Probe, rules, item.Source.InputPath, output);
+                    createdDirs.EnsureCreated(Path.GetDirectoryName(output)!);
+                    var plan = TrackPlanner.Plan(item.Probe, rules, item.Source.InputPath, output, item.TrackOverrides);
                     var fileProgress = new InlineProgress(pct =>
                     {
                         lock (sync)
@@ -333,6 +337,12 @@ public sealed class SeasonMuxer
         if (cancellationToken.IsCancellationRequested)
         {
             canceled = true;
+        }
+
+        if (canceled)
+        {
+            // All jobs have stopped; remove only output folders this run created that are now completely empty.
+            createdDirs.PruneEmptyCreated();
         }
 
         var result = new SeasonMuxResult

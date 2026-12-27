@@ -9,44 +9,44 @@ public class NamedExtraSubtitleTests
 
     private static MkvIdentification Load(string name) => MkvIdentification.Parse(File.ReadAllText(FixturePath(name)));
 
+    private static MuxRuleConfig RulesWith(params string[] names)
+    {
+        var config = MuxRuleConfig.CreateDefault();
+        foreach (var n in names)
+        {
+            config.CustomRules.Add(new CustomTrackRule(n));
+        }
+
+        return config;
+    }
+
     [Fact]
-    public void SeinfeldLayout_NoCustomRules_NotesAboutNothing_KeepsName_AndSortsAfterSdh()
+    public void SeinfeldLayout_NoCustomRules_NotesAboutNothing_IsDroppedByDefault()
     {
         // Same track layout as Seinfeld S02E01; no entry in Custom track rules.
         var plan = TrackPlanner.Plan(Load("S03E01_before.json"), MuxRuleConfig.CreateDefault(), "S02E01");
 
-        var pgs = plan.Before.Single(t => t.SourceId == 2);
-        Assert.Equal(TrackStatus.Dropped, pgs.Status);
-        Assert.Equal("PGS, SRT available", pgs.DropReason);
+        var notes = plan.Before.Single(t => t.SourceId == 38);
+        Assert.Equal(TrackStatus.Dropped, notes.Status);
+        Assert.Equal(TrackPlanner.NamedExtraDropReason, notes.DropReason);
+        Assert.DoesNotContain(plan.After, t => t.SourceId == 38);
+        Assert.Equal(new[] { 0, 1, 3, 5 }, plan.After.Select(t => t.SourceId).ToArray());
 
-        var sdhPgs = plan.Before.Single(t => t.SourceId == 4);
-        Assert.Equal(TrackStatus.Dropped, sdhPgs.Status);
-        Assert.Equal("PGS, SRT available", sdhPgs.DropReason);
+        var args = plan.MkvMergeArguments.ToList();
+        Assert.Equal("0:0,0:1,0:3,0:5", args[args.IndexOf("--track-order") + 1]);
+    }
 
-        var standard = plan.After.Single(t => t.SourceId == 3);
-        Assert.Equal(SubtitleCategory.Standard, standard.Category);
-        Assert.Null(standard.Name);
-        Assert.Equal(2, standard.OutputIndex);
-
-        var sdh = plan.After.Single(t => t.SourceId == 5);
-        Assert.Equal(SubtitleCategory.Sdh, sdh.Category);
-        Assert.Equal("SDH", sdh.Name);
-        Assert.True(sdh.HearingImpaired);
-        Assert.Equal(3, sdh.OutputIndex);
+    [Fact]
+    public void SeinfeldLayout_WithCustomRule_NotesAboutNothing_KeepsName_AndSortsAfterSdh()
+    {
+        var plan = TrackPlanner.Plan(Load("S03E01_before.json"), RulesWith("Notes About Nothing"), "S02E01");
 
         var notes = plan.After.Single(t => t.SourceId == 38);
         Assert.Equal(TrackStatus.Kept, notes.Status);
         Assert.Equal(SubtitleCategory.Custom, notes.Category);
         Assert.Equal("Notes About Nothing", notes.Name);
-        Assert.False(notes.Changes.HasFlag(TrackChange.Renamed));
         Assert.Equal(4, notes.OutputIndex);
-        Assert.True(notes.Original);
-
         Assert.Equal(new[] { 0, 1, 3, 5, 38 }, plan.After.Select(t => t.SourceId).ToArray());
-
-        var args = plan.MkvMergeArguments.ToList();
-        Assert.DoesNotContain("38:", args);
-        Assert.Equal("0:0,0:1,0:3,0:5,0:38", args[args.IndexOf("--track-order") + 1]);
     }
 
     [Theory]
@@ -105,9 +105,10 @@ public class NamedExtraSubtitleTests
     [InlineData("Director's Notes")]
     [InlineData("Production Notes")]
     [InlineData("Songs & Lyrics")]
-    public void NamedExtras_KeepName_AndSortAfterSdh(string name)
+    public void NamedExtras_WithCustomRule_KeepName_AndSortAfterSdh(string name)
     {
         var plan = Plan(
+            RulesWith(name),
             Sub(2, "SubRip/SRT", name),
             Sub(3, "SubRip/SRT", "English (SDH) | SRT"),
             Sub(4, "SubRip/SRT", "English | SRT"));
@@ -117,6 +118,24 @@ public class NamedExtraSubtitleTests
         Assert.Equal(SubtitleCategory.Custom, t.Category);
         Assert.Equal(name, t.Name);
         Assert.Equal(4, t.OutputIndex);
+    }
+
+    [Theory]
+    [InlineData("Notes About Nothing")]
+    [InlineData("Trivia")]
+    [InlineData("Pop-Up Facts")]
+    [InlineData("Director's Notes")]
+    public void NamedExtras_WithoutCustomRule_AreDroppedByDefault(string name)
+    {
+        var plan = Plan(
+            Sub(2, "SubRip/SRT", name),
+            Sub(3, "SubRip/SRT", "English (SDH) | SRT"),
+            Sub(4, "SubRip/SRT", "English | SRT"));
+
+        var t = plan.Before.Single(x => x.SourceId == 2);
+        Assert.Equal(TrackStatus.Dropped, t.Status);
+        Assert.Equal(TrackPlanner.NamedExtraDropReason, t.DropReason);
+        Assert.Equal(new[] { 4, 3 }, plan.After.Where(x => x.Type == "subtitles").Select(x => x.SourceId).ToArray());
     }
 
     [Theory]
@@ -134,6 +153,7 @@ public class NamedExtraSubtitleTests
     public void NamedExtraPgsOnly_IsNotDropped_WhenGenericStandardSrtExists()
     {
         var plan = Plan(
+            RulesWith("Notes About Nothing"),
             Sub(2, "HDMV PGS", "English"),
             Sub(3, "SubRip/SRT", "English | SRT"),
             Sub(4, "HDMV PGS", "Notes About Nothing"));
@@ -149,6 +169,7 @@ public class NamedExtraSubtitleTests
     public void SameNamedExtra_PgsAndSrt_DropsPgs_KeepsSrt()
     {
         var plan = Plan(
+            RulesWith("Notes About Nothing"),
             Sub(2, "SubRip/SRT", "English | SRT"),
             Sub(3, "HDMV PGS", "Notes About Nothing"),
             Sub(4, "SubRip/SRT", " notes about nothing "));
@@ -162,6 +183,7 @@ public class NamedExtraSubtitleTests
     public void DifferentNamedExtras_DoNotDropEachOthersPgs()
     {
         var plan = Plan(
+            RulesWith("Notes About Nothing", "Trivia"),
             Sub(2, "HDMV PGS", "Notes About Nothing"),
             Sub(3, "SubRip/SRT", "Trivia"),
             Sub(4, "SubRip/SRT", "English | SRT"));
@@ -186,7 +208,12 @@ public class NamedExtraSubtitleTests
         },
     };
 
-    private static EpisodeMuxPlan Plan(params MkvTrack[] subs)
+    private static EpisodeMuxPlan Plan(params MkvTrack[] subs) => Plan(MuxRuleConfig.CreateDefault(), subs);
+
+    private static EpisodeMuxPlan Plan(MuxRuleConfig config, params MkvTrack[] subs) =>
+        TrackPlanner.Plan(Source(subs), config, "synthetic.mkv");
+
+    internal static MkvIdentification Source(params MkvTrack[] subs)
     {
         var m = new MkvIdentification
         {
@@ -195,6 +222,6 @@ public class NamedExtraSubtitleTests
         m.Tracks.Add(new MkvTrack { Id = 0, Type = "video", Codec = "HEVC/H.265/MPEG-H", Properties = new MkvTrackProperties { Language = "und", DefaultTrack = true } });
         m.Tracks.Add(new MkvTrack { Id = 1, Type = "audio", Codec = "DTS-HD Master Audio", Properties = new MkvTrackProperties { Language = "eng", TrackName = "DTS-HD MA 5.1", DefaultTrack = true, AudioChannels = 6 } });
         m.Tracks.AddRange(subs);
-        return TrackPlanner.Plan(m, MuxRuleConfig.CreateDefault(), "synthetic.mkv");
+        return m;
     }
 }

@@ -40,6 +40,14 @@ public sealed class CompareRow
     /// <summary>Dimmed for dropped tracks, whose After cell is an empty slot.</summary>
     public double AfterOpacity { get; init; } = 1.0;
 
+    /// <summary>Source track id of the Before track; -1 for message rows.</summary>
+    public int SourceId { get; init; } = -1;
+
+    /// <summary>Checked when the track is kept in the plan.</summary>
+    public bool IsKept { get; init; }
+
+    public Visibility CheckBoxVisibility { get; init; } = Visibility.Collapsed;
+
     public static CompareRow Message(string header, string detail) => new()
     {
         BeforeHeader = header,
@@ -60,6 +68,9 @@ public sealed class CompareRow
                 AfterHeader = "—",
                 AfterDetail = "Dropped",
                 AfterOpacity = 0.45,
+                SourceId = row.Before.SourceId,
+                IsKept = false,
+                CheckBoxVisibility = Visibility.Visible,
             };
         }
 
@@ -70,6 +81,9 @@ public sealed class CompareRow
             BeforeDetail = before.Detail,
             AfterHeader = afterText.Header,
             AfterDetail = afterText.Detail,
+            SourceId = row.Before.SourceId,
+            IsKept = true,
+            CheckBoxVisibility = Visibility.Visible,
         };
     }
 
@@ -303,7 +317,7 @@ public partial class MainWindow : Window
     {
         OutputFolderBox.PlaceholderText = _settings.DefaultOutputFolder is { } d
             ? $"Default: {d}"
-            : @"Default: <season folder>\MUXED";
+            : @"Default: <parent folder>\MUXED";
     }
 
     private bool _settingsOpen;
@@ -465,6 +479,7 @@ public partial class MainWindow : Window
         _busy = true;
         SetScanningState(true, "Scanning season folder...");
         _episodes.Clear();
+        _trackOverrides.Clear();
         CompareList.ItemsSource = null;
         SetAfterOutputHeader(null);
         FolderText.Text = path;
@@ -557,8 +572,215 @@ public partial class MainWindow : Window
         {
             await LookUpYearForLoadedFolderAsync(_scan);
             await WarnAboutDoubleEpisodesAsync();
+            await WarnAboutMissingEpisodesAsync();
+            await PromptNamedExtraSubtitlesAsync();
         }
     }
+
+    /// <summary>
+    /// Named English extra subtitles (e.g. "Trivia") are dropped unless a custom rule keeps them. After a folder loads,
+    /// offer to add any unmatched ones to Custom track rules.
+    /// </summary>
+    private async Task WarnAboutMissingEpisodesAsync()
+    {
+        if (!_settings.WarnOnMissingEpisodes || _scan is null)
+        {
+            return;
+        }
+
+        var missing = MissingEpisodeDetector.FindMissing(_scan.Episodes);
+        if (missing.Count == 0)
+        {
+            return;
+        }
+
+        await WaitForDialogSlotAsync();
+        _dialogOpen = true;
+        try
+        {
+            await ShowMessageAsync("Missing episodes", MissingEpisodeDetector.BuildDialogText(missing));
+        }
+        finally
+        {
+            _dialogOpen = false;
+        }
+    }
+
+    private async Task PromptNamedExtraSubtitlesAsync()
+    {
+        var extras = TrackPlanner.FindUnmatchedNamedExtraSubtitles(_episodes.Where(e => e.Probe is not null).Select(e => e.Probe!), Rules);
+        if (extras.Count == 0)
+        {
+            return;
+        }
+
+        var total = _episodes.Count;
+        var lines = extras.Select(x => $"\"{x.Name}\" ({x.EpisodeCount} of {total} episode{(total == 1 ? "" : "s")})");
+        var body = (extras.Count == 1
+            ? "This folder has a named English subtitle track that is not in Custom track rules:"
+            : "This folder has named English subtitle tracks that are not in Custom track rules:")
+            + "\n\n" + string.Join("\n", lines)
+            + "\n\nAdd " + (extras.Count == 1 ? "it" : "them") + " to Custom track rules? Otherwise " + (extras.Count == 1 ? "it stays" : "they stay") + " dropped.";
+
+        await WaitForDialogSlotAsync();
+        _dialogOpen = true;
+        ContentDialogResult result;
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                Title = extras.Count == 1 ? "Named subtitle track found" : "Named subtitle tracks found",
+                Content = new TextBlock { Text = body, TextWrapping = TextWrapping.Wrap },
+                PrimaryButtonText = "Yes, add to custom rules",
+                CloseButtonText = "No, drop them",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = RootGrid.XamlRoot,
+                RequestedTheme = RootGrid.ActualTheme,
+            };
+            result = await dialog.ShowAsync();
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            return;
+        }
+        finally
+        {
+            _dialogOpen = false;
+        }
+
+        if (result != ContentDialogResult.Primary)
+        {
+            return;
+        }
+
+        foreach (var extra in extras)
+        {
+            if (_customRules.Contains(extra.Name, StringComparer.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            _customRules.Add(extra.Name);
+            Rules.CustomRules.Add(new CustomTrackRule(extra.Name));
+        }
+
+        ReplanAll();
+        SettingsStore.Save(_settings);
+    }
+
+    /// <summary>Per-episode Before-pane keep/drop overrides, keyed by source track id.</summary>
+    private readonly Dictionary<EpisodeItem, Dictionary<int, bool>> _trackOverrides = [];
+    private bool _updatingCompare;
+
+    private IReadOnlyDictionary<int, bool>? OverridesFor(EpisodeItem item) =>
+        _trackOverrides.TryGetValue(item, out var map) && map.Count > 0 ? map : null;
+
+    private void SetOverride(EpisodeItem item, int sourceId, bool keep)
+    {
+        if (!_trackOverrides.TryGetValue(item, out var map))
+        {
+            map = [];
+            _trackOverrides[item] = map;
+        }
+
+        map[sourceId] = keep;
+    }
+
+    private async void BeforeKeep_Click(object sender, RoutedEventArgs e)
+    {
+        if (_updatingCompare || sender is not CheckBox { DataContext: CompareRow row } box || row.SourceId < 0)
+        {
+            return;
+        }
+
+        if (EpisodeList.SelectedItem is not EpisodeItem item || item.Probe is null || item.Plan is null || _muxing)
+        {
+            ShowSelected();
+            return;
+        }
+
+        var keep = box.IsChecked == true;
+        var track = item.Probe.Tracks.FirstOrDefault(t => t.Id == row.SourceId);
+        if (track is null || keep == row.IsKept)
+        {
+            ShowSelected();
+            return;
+        }
+
+        var episodeIndex = _episodes.IndexOf(item);
+        var matches = TrackPlanner.FindMatchingTracksInOtherEpisodes(_episodes.Select(x => x.Probe).ToList(), episodeIndex, track, Rules);
+        var targets = new List<(EpisodeItem Episode, int SourceId)> { (item, track.Id) };
+
+        if (matches.Count > 0)
+        {
+            var matchedEpisodes = matches.Select(m => m.EpisodeIndex).Distinct().Count() + 1;
+            var kind = track.Type switch
+            {
+                "subtitles" => "subtitles",
+                "audio" => "audio",
+                "video" => "video",
+                _ => "tracks",
+            };
+            var name = track.Properties.TrackName?.Trim();
+            var label = string.IsNullOrEmpty(name)
+                ? $"{track.Codec}, {LanguageCodes.Normalize(track.Properties.LanguageIetf ?? track.Properties.Language)}"
+                : $"\"{name}\"";
+            var verb = keep ? "Keep" : "Drop";
+
+            await WaitForDialogSlotAsync();
+            _dialogOpen = true;
+            ContentDialogResult choice;
+            try
+            {
+                var dialog = new ContentDialog
+                {
+                    Title = "Apply track change across season?",
+                    Content = new TextBlock
+                    {
+                        Text = $"{verb} {kind} {label} for all {matchedEpisodes} matching episodes, or only this episode?",
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                    PrimaryButtonText = $"All matching episodes ({matchedEpisodes})",
+                    SecondaryButtonText = "Only this episode",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Primary,
+                    XamlRoot = RootGrid.XamlRoot,
+                    RequestedTheme = RootGrid.ActualTheme,
+                };
+                choice = await dialog.ShowAsync();
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+            {
+                choice = ContentDialogResult.None;
+            }
+            finally
+            {
+                _dialogOpen = false;
+            }
+
+            if (choice == ContentDialogResult.None)
+            {
+                ShowSelected();
+                return;
+            }
+
+            if (choice == ContentDialogResult.Primary)
+            {
+                foreach (var m in matches)
+                {
+                    targets.Add((_episodes[m.EpisodeIndex], m.SourceId));
+                }
+            }
+        }
+
+        foreach (var (episode, sourceId) in targets)
+        {
+            SetOverride(episode, sourceId, keep);
+        }
+
+        ReplanAll();
+    }
+
 
     /// <summary>After a season loads, warn when a detected double episode is not close to twice a typical single episode.</summary>
     private async Task WarnAboutDoubleEpisodesAsync()
@@ -657,7 +879,7 @@ public partial class MainWindow : Window
                 continue;
             }
 
-            item.Plan = TrackPlanner.Plan(item.Probe, Rules, item.Source.InputPath, OutputPathFor(item));
+            item.Plan = TrackPlanner.Plan(item.Probe, Rules, item.Source.InputPath, OutputPathFor(item), OverridesFor(item));
         }
 
         ShowSelected();
@@ -695,7 +917,7 @@ public partial class MainWindow : Window
 
     private void ClearOutputFolder_Click(object sender, RoutedEventArgs e)
     {
-        // Back to the default output folder from Settings, or <season folder>\MUXED when none is set.
+        // Back to the default output folder from Settings, or <parent folder>\MUXED when none is set.
         OutputFolderBox.Text = _settings.DefaultOutputFolder ?? string.Empty;
     }
 
@@ -716,7 +938,15 @@ public partial class MainWindow : Window
             return;
         }
 
-        CompareList.ItemsSource = ComparisonRows.Build(item.Plan).Select(CompareRow.From).ToList();
+        _updatingCompare = true;
+        try
+        {
+            CompareList.ItemsSource = ComparisonRows.Build(item.Plan).Select(CompareRow.From).ToList();
+        }
+        finally
+        {
+            _updatingCompare = false;
+        }
         SetAfterOutputHeader(item.Plan.OutputPath);
     }
 
@@ -1010,6 +1240,72 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>
+    /// Warns before muxing when the target season output folder already has .mkv files for the same episodes.
+    /// Returns false when the user cancels. Existing non-overlapping episodes and sibling seasons do not warn.
+    /// </summary>
+    private async Task<bool> ConfirmExistingOutputsAsync()
+    {
+        if (_scan is null)
+        {
+            return true;
+        }
+
+        var planned = new List<PlannedEpisodeOutput>();
+        foreach (var item in _episodes)
+        {
+            if (item.Source.Season is int season && item.Source.Episode is int episode && OutputPathFor(item) is { } path)
+            {
+                planned.Add(new PlannedEpisodeOutput(path, season, episode, item.Source.EpisodeEnd));
+            }
+        }
+
+        IReadOnlyList<SeasonOutputConflict> conflicts;
+        try
+        {
+            conflicts = ExistingOutputCheck.FindConflicts(planned);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return true;
+        }
+
+        if (conflicts.Count == 0)
+        {
+            return true;
+        }
+
+        await WaitForDialogSlotAsync();
+        _dialogOpen = true;
+        try
+        {
+            var dialog = new ContentDialog
+            {
+                Title = "Episodes already in the output folder",
+                Content = new ScrollViewer
+                {
+                    Content = new TextBlock { Text = ExistingOutputCheck.BuildDialogText(conflicts), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
+                    MaxHeight = 480,
+                    VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                },
+                PrimaryButtonText = "Continue",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = RootGrid.XamlRoot,
+                RequestedTheme = RootGrid.ActualTheme,
+            };
+            return await dialog.ShowAsync() == ContentDialogResult.Primary;
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            return false;
+        }
+        finally
+        {
+            _dialogOpen = false;
+        }
+    }
+
     private async void MuxSeason_Click(object sender, RoutedEventArgs e)
     {
         if (_scan is null || _busy)
@@ -1037,6 +1333,11 @@ public partial class MainWindow : Window
             return;
         }
 
+        if (!await ConfirmExistingOutputsAsync())
+        {
+            return;
+        }
+
         _busy = true;
         _muxing = true;
         MuxButton.IsEnabled = false;
@@ -1051,6 +1352,7 @@ public partial class MainWindow : Window
             Probe = i.Probe,
             ProbeError = i.Error,
             QualityTagOverride = EffectiveQualityTag(i),
+            TrackOverrides = OverridesFor(i) is { } o ? new Dictionary<int, bool>(o) : null,
         }).ToList();
 
         var batchRows = new List<JobQueueRowItem>(items.Count);
@@ -1632,7 +1934,5 @@ public partial class MainWindow : Window
             // Another dialog is open; the message is not worth crashing the app.
         }
     }
+
 }
-
-
-

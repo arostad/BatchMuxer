@@ -115,7 +115,16 @@ public static class TrackPlanner
 {
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(1);
 
-    public static EpisodeMuxPlan Plan(MkvIdentification source, MuxRuleConfig config, string inputPath, string? outputPath = null)
+    /// <param name="trackOverrides">
+    /// Optional per-track keep/drop overrides from the Before-pane checkboxes, keyed by source track id.
+    /// true forces the track to be kept, false forces it to be dropped ("manually excluded").
+    /// </param>
+    public static EpisodeMuxPlan Plan(
+        MkvIdentification source,
+        MuxRuleConfig config,
+        string inputPath,
+        string? outputPath = null,
+        IReadOnlyDictionary<int, bool>? trackOverrides = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(config);
@@ -163,9 +172,20 @@ public static class TrackPlanner
                     continue;
                 }
 
-                subs.Add((track, Classify(track, rule, forced, sdh), rule));
+                var category = Classify(track, rule, forced, sdh);
+
+                // A named English extra (for example "Trivia") is only kept when a custom rule matches it.
+                // Otherwise it is dropped and the user is asked whether to add it to Custom track rules.
+                if (rule is null && category == SubtitleCategory.Custom)
+                {
+                    decisions[track.Id] = Decision.Drop(NamedExtraDropReason);
+                }
+
+                subs.Add((track, category, rule));
             }
         }
+
+        ApplyTrackOverrides(source, config, trackOverrides, decisions, keptVideo, keptAudio, subs, forced, sdh);
 
         if (config.PreferSrtOverPgs)
         {
@@ -178,7 +198,10 @@ public static class TrackPlanner
 
                 foreach (var s in group.Where(s => IsPgs(s.Track)))
                 {
-                    decisions[s.Track.Id] = Decision.Drop("PGS, SRT available");
+                    if (!decisions.ContainsKey(s.Track.Id) && !IsForcedKeep(trackOverrides, s.Track.Id))
+                    {
+                        decisions[s.Track.Id] = Decision.Drop("PGS, SRT available");
+                    }
                 }
             }
         }
@@ -489,8 +512,8 @@ public static class TrackPlanner
             return SubtitleCategory.Sdh;
         }
 
-        // A named English extra (for example "Notes About Nothing") keeps its name and sorts after SDH,
-        // the same as a track matched by a custom rule.
+        // A named English extra (for example "Notes About Nothing") is treated like a custom track: it keeps
+        // its name and sorts after SDH. Without a matching custom rule it is dropped by default.
         return IsGenericStandardSubtitleName(name) ? SubtitleCategory.Standard : SubtitleCategory.Custom;
     }
 
@@ -555,4 +578,228 @@ public static class TrackPlanner
     {
         public static Decision Drop(string reason) => new(reason);
     }
+    public const string NamedExtraDropReason = "named extra subtitle (not in custom rules)";
+    public const string ManualDropReason = "manually excluded";
+
+    private static bool IsForcedKeep(IReadOnlyDictionary<int, bool>? overrides, int id) =>
+        overrides is not null && overrides.TryGetValue(id, out var keep) && keep;
+
+    private static void ApplyTrackOverrides(
+        MkvIdentification source,
+        MuxRuleConfig config,
+        IReadOnlyDictionary<int, bool>? overrides,
+        Dictionary<int, Decision> decisions,
+        List<MkvTrack> keptVideo,
+        List<MkvTrack> keptAudio,
+        List<(MkvTrack Track, SubtitleCategory Category, CustomTrackRule? Rule)> subs,
+        Regex forced,
+        Regex sdh)
+    {
+        if (overrides is null || overrides.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var track in source.Tracks)
+        {
+            if (!overrides.TryGetValue(track.Id, out var keep))
+            {
+                continue;
+            }
+
+            if (!keep)
+            {
+                decisions[track.Id] = Decision.Drop(ManualDropReason);
+                keptVideo.Remove(track);
+                keptAudio.Remove(track);
+                continue;
+            }
+
+            decisions.Remove(track.Id);
+            if (track.IsVideo && !keptVideo.Contains(track))
+            {
+                keptVideo.Add(track);
+            }
+            else if (track.IsAudio && !keptAudio.Contains(track))
+            {
+                keptAudio.Add(track);
+            }
+            else if (track.IsSubtitle && subs.All(s => s.Track.Id != track.Id))
+            {
+                // Dropped early (non-preferred language or commentary): keep it in its natural category.
+                var rule = MatchCustom(track, config);
+                var category = Classify(track, rule, forced, sdh);
+                subs.Add((track, category, rule));
+            }
+        }
+
+        keptVideo.Sort((a, b) => a.Id.CompareTo(b.Id));
+        keptAudio.Sort((a, b) => source.Tracks.IndexOf(a).CompareTo(source.Tracks.IndexOf(b)));
+    }
+
+    /// <summary>A named English extra subtitle: preferred language, not commentary, not forced/SDH, non-generic name, no custom rule.</summary>
+    private static bool IsUnmatchedNamedExtra(MkvTrack track, MuxRuleConfig config, Regex forced, Regex sdh, Regex commentary)
+    {
+        if (!track.IsSubtitle || MatchCustom(track, config) is not null)
+        {
+            return false;
+        }
+
+        if (config.DropCommentaryTracks && IsCommentary(track, commentary))
+        {
+            return false;
+        }
+
+        if (config.DropNonEnglishSubtitles && !config.IsPreferredLanguage(track.Properties.Language, track.Properties.LanguageIetf))
+        {
+            return false;
+        }
+
+        return Classify(track, null, forced, sdh) == SubtitleCategory.Custom;
+    }
+
+    private static (Regex Forced, Regex Sdh, Regex Commentary) CompileClassifiers(MuxRuleConfig config)
+    {
+        var defaults = MuxRuleConfig.CreateDefault();
+        return (
+            CompileOrDefault(config.ForcedSubtitleRegex, defaults.ForcedSubtitleRegex),
+            CompileOrDefault(config.SdhSubtitleRegex, defaults.SdhSubtitleRegex),
+            new Regex(config.CommentaryNameRegex, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout));
+    }
+
+    /// <summary>
+    /// Unique non-generic named English subtitle track names across the loaded episodes that no custom rule matches,
+    /// with the number of episodes containing each name.
+    /// </summary>
+    public static IReadOnlyList<NamedExtraSubtitle> FindUnmatchedNamedExtraSubtitles(IEnumerable<MkvIdentification> sources, MuxRuleConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(sources);
+        ArgumentNullException.ThrowIfNull(config);
+        var (forced, sdh, commentary) = CompileClassifiers(config);
+
+        var order = new List<string>();
+        var display = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        var episodes = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var source in sources)
+        {
+            if (source is null)
+            {
+                continue;
+            }
+
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var track in source.Tracks)
+            {
+                if (!IsUnmatchedNamedExtra(track, config, forced, sdh, commentary))
+                {
+                    continue;
+                }
+
+                var name = track.Properties.TrackName!.Trim();
+                if (!seen.Add(name))
+                {
+                    continue;
+                }
+
+                if (!display.ContainsKey(name))
+                {
+                    display[name] = name;
+                    order.Add(name);
+                    episodes[name] = 0;
+                }
+
+                episodes[name]++;
+            }
+        }
+
+        return order.Select(k => new NamedExtraSubtitle(display[k], episodes[k])).ToList();
+    }
+
+    /// <summary>
+    /// Tracks in the other loaded episodes that match <paramref name="track"/>:
+    /// with a track name, same type and case-insensitive trimmed name; without a name, same type, normalized language
+    /// and codec (plus the same forced/SDH classification for subtitles).
+    /// </summary>
+    public static IReadOnlyList<TrackMatch> FindMatchingTracksInOtherEpisodes(
+        IReadOnlyList<MkvIdentification?> episodes,
+        int episodeIndex,
+        MkvTrack track,
+        MuxRuleConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(episodes);
+        ArgumentNullException.ThrowIfNull(track);
+        ArgumentNullException.ThrowIfNull(config);
+        var (forced, sdh, _) = CompileClassifiers(config);
+        var matches = new List<TrackMatch>();
+
+        for (var i = 0; i < episodes.Count; i++)
+        {
+            if (i == episodeIndex || episodes[i] is not { } other)
+            {
+                continue;
+            }
+
+            foreach (var candidate in other.Tracks)
+            {
+                if (TracksMatch(track, candidate, forced, sdh))
+                {
+                    matches.Add(new TrackMatch(i, candidate.Id));
+                }
+            }
+        }
+
+        return matches;
+    }
+
+    private static bool TracksMatch(MkvTrack a, MkvTrack b, Regex forced, Regex sdh)
+    {
+        if (!string.Equals(a.Type, b.Type, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        var nameA = a.Properties.TrackName?.Trim() ?? string.Empty;
+        var nameB = b.Properties.TrackName?.Trim() ?? string.Empty;
+        if (nameA.Length > 0)
+        {
+            return string.Equals(nameA, nameB, StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (nameB.Length > 0)
+        {
+            return false;
+        }
+
+        if (LanguageCodes.Normalize(a.Properties.LanguageIetf ?? a.Properties.Language) != LanguageCodes.Normalize(b.Properties.LanguageIetf ?? b.Properties.Language))
+        {
+            return false;
+        }
+
+        if (!string.Equals(a.Codec ?? string.Empty, b.Codec ?? string.Empty, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (a.IsSubtitle)
+        {
+            return SubtitleFlags(a, forced, sdh) == SubtitleFlags(b, forced, sdh);
+        }
+
+        return true;
+    }
+
+    private static (bool Forced, bool Sdh) SubtitleFlags(MkvTrack t, Regex forced, Regex sdh)
+    {
+        var name = t.Properties.TrackName ?? string.Empty;
+        var isForced = t.Properties.ForcedTrack == true || forced.IsMatch(name);
+        var isSdh = !isForced && (sdh.IsMatch(name) || t.Properties.FlagHearingImpaired == true);
+        return (isForced, isSdh);
+    }
 }
+
+/// <summary>A named English extra subtitle found in loaded episodes, and how many episodes contain it.</summary>
+public sealed record NamedExtraSubtitle(string Name, int EpisodeCount);
+
+/// <summary>A track in another loaded episode (index into the episode list) that matches a toggled track.</summary>
+public sealed record TrackMatch(int EpisodeIndex, int SourceId);

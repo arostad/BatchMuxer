@@ -22,6 +22,7 @@ public sealed class SettingsDraft
     public string? DefaultOutputFolder { get; set; }
     public bool CheckForUpdatesAtLaunch { get; set; }
     public int MaxConcurrentJobs { get; set; } = AppSettings.DefaultConcurrentJobs;
+    public bool WarnOnMissingEpisodes { get; set; } = true;
     public string? MkvMergePathOverride { get; set; }
 
     public static SettingsDraft From(AppSettings settings) => new()
@@ -30,6 +31,7 @@ public sealed class SettingsDraft
         DefaultOutputFolder = settings.DefaultOutputFolder,
         CheckForUpdatesAtLaunch = settings.CheckForUpdatesAtLaunch,
         MaxConcurrentJobs = AppSettings.ClampConcurrentJobs(settings.MaxConcurrentJobs),
+        WarnOnMissingEpisodes = settings.WarnOnMissingEpisodes,
         MkvMergePathOverride = settings.MkvMergePathOverride,
     };
 
@@ -57,6 +59,7 @@ public sealed class SettingsDraft
         settings.DefaultOutputFolder = DefaultOutputFolder;
         settings.CheckForUpdatesAtLaunch = CheckForUpdatesAtLaunch;
         settings.MaxConcurrentJobs = AppSettings.ClampConcurrentJobs(MaxConcurrentJobs);
+        settings.WarnOnMissingEpisodes = WarnOnMissingEpisodes;
         settings.MkvMergePathOverride = MkvMergePathOverride;
         settings.Rules.MkvMergePath = MkvMergePathOverride;
     }
@@ -97,8 +100,9 @@ public sealed class SettingsDialog
 
     // General
     private readonly ComboBox _theme = new() { Header = "Theme", MinWidth = 160, HorizontalAlignment = HorizontalAlignment.Left };
-    private readonly TextBox _defaultOutput = new() { Header = "Default output folder", PlaceholderText = @"Default: <season folder>\MUXED" };
+    private readonly TextBox _defaultOutput = new() { Header = "Default output folder", PlaceholderText = @"Default: <parent folder>\MUXED" };
     private readonly CheckBox _updates = new() { Content = "Check for updates at launch" };
+    private readonly CheckBox _warnMissing = new() { Content = "Warn on missing episodes (E01 to last episode)" };
     private readonly ComboBox _concurrentJobs = new() { Header = "Concurrent mux jobs", MinWidth = 180, HorizontalAlignment = HorizontalAlignment.Left };
 
     // Rules
@@ -233,7 +237,7 @@ public sealed class SettingsDialog
             }
         };
         var clear = new Button { Content = "Clear" };
-        ToolTipService.SetToolTip(clear, @"Use the default: <season folder>\MUXED");
+        ToolTipService.SetToolTip(clear, @"Use the default: <parent folder>\MUXED");
         clear.Click += (_, _) => _defaultOutput.Text = string.Empty;
 
         var row = new Grid { ColumnSpacing = 8 };
@@ -267,6 +271,7 @@ public sealed class SettingsDialog
             Opacity = 0.8,
         }));
         panel.Children.Add(Card(_updates));
+        panel.Children.Add(Card(_warnMissing));
         return panel;
     }
 
@@ -418,6 +423,7 @@ public sealed class SettingsDialog
         _theme.SelectedIndex = (int)_draft.Rules.Theme;
         _defaultOutput.Text = _draft.DefaultOutputFolder ?? string.Empty;
         _updates.IsChecked = _draft.CheckForUpdatesAtLaunch;
+        _warnMissing.IsChecked = _draft.WarnOnMissingEpisodes;
         _concurrentJobs.SelectedIndex = AppSettings.ClampConcurrentJobs(_draft.MaxConcurrentJobs) - 1;
         LoadRulesIntoControls();
     }
@@ -455,6 +461,7 @@ public sealed class SettingsDialog
         var output = _defaultOutput.Text.Trim().Trim('"');
         _draft.DefaultOutputFolder = output.Length == 0 ? null : output;
         _draft.CheckForUpdatesAtLaunch = _updates.IsChecked == true;
+        _draft.WarnOnMissingEpisodes = _warnMissing.IsChecked == true;
         if (_concurrentJobs.SelectedIndex >= 0)
         {
             _draft.MaxConcurrentJobs = AppSettings.ClampConcurrentJobs(_concurrentJobs.SelectedIndex + 1);

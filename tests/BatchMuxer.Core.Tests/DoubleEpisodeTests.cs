@@ -131,7 +131,7 @@ public class DoubleEpisodeTests : IDisposable
         Assert.Equal("Seinfeld (1989) S03E01 - 4k.mkv", naming.EpisodeFileName(3, 1));
         Assert.Equal("Seinfeld (1989) S03E01 - 4k.mkv", naming.EpisodeFileName(3, 1, 1));
         Assert.Equal(
-            Path.Combine(_root, "MUXED", "Seinfeld (1989)", "Season 03", "Seinfeld (1989) S03E17&E18 - 4k.mkv"),
+            Path.Combine(Path.GetDirectoryName(_root)!, "MUXED", "Seinfeld (1989)", "Season 03", "Seinfeld (1989) S03E17&E18 - 4k.mkv"),
             ReleaseInfoWriter.EpisodeOutputPath(_root, naming, 3, 17, 18));
     }
 
@@ -226,14 +226,25 @@ public class DoubleEpisodeTests : IDisposable
     }
 
     [Fact]
-    public void OutputFolder_Default_IsSeasonMuxed()
+    public void OutputFolder_Default_IsParentFolderMuxed()
     {
+        // Default output is one level back from the season folder: Y:\S02 -> Y:\MUXED\Show (Year)\Season 02.
         var naming = Naming();
+        var parent = Path.GetDirectoryName(_root)!;
         Assert.Equal(
-            Path.Combine(_root, "MUXED", "Seinfeld (1989)", "Season 03"),
+            Path.Combine(parent, "MUXED", "Seinfeld (1989)", "Season 03"),
             ReleaseInfoWriter.SeasonOutputDirectory(_root, naming, 3));
         naming.OutputRootOverride = "   ";
-        Assert.Equal(Path.Combine(_root, "MUXED"), ReleaseInfoWriter.MuxedRoot(_root, naming));
+        Assert.Equal(Path.Combine(parent, "MUXED"), ReleaseInfoWriter.MuxedRoot(_root, naming));
+        Assert.Equal(@"Y:\MUXED", ReleaseInfoWriter.MuxedRoot(@"Y:\S02", Naming()));
+        Assert.Equal(@"Y:\MUXED", ReleaseInfoWriter.MuxedRoot(@"Y:\S02\", Naming()));
+    }
+
+    [Fact]
+    public void OutputFolder_Default_DriveRootSeason_FallsBackToSeasonMuxed()
+    {
+        var driveRoot = Path.GetPathRoot(Path.GetTempPath())!;
+        Assert.Equal(Path.Combine(driveRoot, "MUXED"), ReleaseInfoWriter.MuxedRoot(driveRoot, Naming()));
     }
 
     [Fact]

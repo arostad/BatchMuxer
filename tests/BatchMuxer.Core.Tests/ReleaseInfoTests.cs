@@ -5,7 +5,7 @@ namespace BatchMuxer.Core.Tests;
 
 public class ReleaseInfoTests : IDisposable
 {
-    private readonly string _root = Path.Combine(Path.GetTempPath(), "BatchMuxerTests", Guid.NewGuid().ToString("N"));
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "BatchMuxerTests", Guid.NewGuid().ToString("N"), "Season 03");
 
     private static readonly string[] Releases =
     [
@@ -29,9 +29,11 @@ public class ReleaseInfoTests : IDisposable
 
     public void Dispose()
     {
-        if (Directory.Exists(_root))
+        // The default output goes to the parent of the season folder; that parent is unique to this test.
+        var container = Path.GetDirectoryName(_root)!;
+        if (Directory.Exists(container))
         {
-            Directory.Delete(_root, recursive: true);
+            Directory.Delete(container, recursive: true);
         }
 
         GC.SuppressFinalize(this);
@@ -70,10 +72,10 @@ public class ReleaseInfoTests : IDisposable
     {
         var naming = Naming();
         Assert.Equal(
-            Path.Combine(_root, "MUXED", "Seinfeld (1989)", "Season 03", "Seinfeld (1989) S03E01 - 4k.mkv"),
+            Path.Combine(Path.GetDirectoryName(_root)!, "MUXED", "Seinfeld (1989)", "Season 03", "Seinfeld (1989) S03E01 - 4k.mkv"),
             ReleaseInfoWriter.EpisodeOutputPath(_root, naming, 3, 1));
         Assert.Equal(
-            Path.Combine(_root, "MUXED", "Seinfeld (1989)", "Season 03", "Release Info.txt"),
+            Path.Combine(Path.GetDirectoryName(_root)!, "MUXED", "Seinfeld (1989)", "Season 03", "Release Info.txt"),
             ReleaseInfoWriter.ReleaseInfoPath(_root, naming, 3));
 
         naming.QualityTag = string.Empty;

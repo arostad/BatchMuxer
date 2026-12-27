@@ -225,6 +225,8 @@ public static class JobQueueLogic
             {
                 JobStatus.Pending => 0,
                 JobStatus.Running => Math.Clamp(e.Progress, 0, 100),
+                // A canceled job did not finish, so it contributes nothing (a canceled batch is not 100%).
+                JobStatus.Canceled => 0,
                 _ => 100,
             };
         }

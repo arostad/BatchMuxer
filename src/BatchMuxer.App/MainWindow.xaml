@@ -111,7 +111,7 @@
                     <TextBox Grid.Column="2" x:Name="TagBox" Header="Quality tag" PlaceholderText="Optional (e.g. 4k, 1080p)" TextChanged="TagBox_TextChanged" />
                 </Grid>
 
-                <!-- Optional output folder (default: <season folder>\MUXED) -->
+                <!-- Optional output folder (default: <parent folder>\MUXED) -->
                 <Grid Grid.Row="3" ColumnSpacing="8">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
@@ -120,9 +120,9 @@
                         <ColumnDefinition Width="Auto" />
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="Output folder" VerticalAlignment="Center" />
-                    <TextBox Grid.Column="1" x:Name="OutputFolderBox" PlaceholderText="Default: &lt;season folder&gt;\MUXED" TextChanged="Settings_Changed" />
+                    <TextBox Grid.Column="1" x:Name="OutputFolderBox" PlaceholderText="Default: &lt;parent folder&gt;\MUXED" TextChanged="Settings_Changed" />
                     <Button Grid.Column="2" Content="Browse" Click="BrowseOutputFolder_Click" />
-                    <Button Grid.Column="3" Content="Clear" Click="ClearOutputFolder_Click" ToolTipService.ToolTip="Use the default: &lt;season folder&gt;\MUXED" />
+                    <Button Grid.Column="3" Content="Clear" Click="ClearOutputFolder_Click" ToolTipService.ToolTip="Use the default: &lt;parent folder&gt;\MUXED" />
                 </Grid>
 
                 <!-- Episodes + Before / After -->
@@ -187,7 +187,6 @@
                                 <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                                 <Setter Property="Padding" Value="0" />
                                 <Setter Property="MinHeight" Value="0" />
-                                <Setter Property="IsHitTestVisible" Value="False" />
                             </Style>
                         </ListView.ItemContainerStyle>
                         <ListView.ItemTemplate>
@@ -198,10 +197,20 @@
                                         <ColumnDefinition Width="8" />
                                         <ColumnDefinition Width="*" MinWidth="0" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" Padding="10,4,6,5">
-                                        <TextBlock Text="{Binding BeforeHeader}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                        <TextBlock Text="{Binding BeforeDetail}" Opacity="0.8" TextWrapping="Wrap" />
-                                    </StackPanel>
+                                    <Grid Grid.Column="0" Padding="6,4,6,5">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" MinWidth="0" />
+                                        </Grid.ColumnDefinitions>
+                                        <!-- Keep/drop override for this source track; mirrors the planned state until toggled. -->
+                                        <CheckBox Grid.Column="0" MinWidth="0" Padding="4,0,0,0" Margin="0" VerticalAlignment="Center"
+                                                  IsChecked="{Binding IsKept, Mode=OneWay}" Visibility="{Binding CheckBoxVisibility}"
+                                                  Click="BeforeKeep_Click" ToolTipService.ToolTip="Keep this track in the output" />
+                                        <StackPanel Grid.Column="1" Padding="4,0,0,0">
+                                            <TextBlock Text="{Binding BeforeHeader}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            <TextBlock Text="{Binding BeforeDetail}" Opacity="0.8" TextWrapping="Wrap" />
+                                        </StackPanel>
+                                    </Grid>
                                     <StackPanel Grid.Column="2" Padding="10,4,6,5" Opacity="{Binding AfterOpacity}">
                                         <TextBlock Text="{Binding AfterHeader}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                         <TextBlock Text="{Binding AfterDetail}" Opacity="0.8" TextWrapping="Wrap" />
@@ -226,7 +235,7 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <TextBlock Grid.Row="0" Grid.ColumnSpan="3" Text="Custom track rules (keep by track name)" Style="{StaticResource BodyStrongTextBlockStyle}" />
-            <TextBox Grid.Row="1" Grid.Column="0" x:Name="CustomRuleBox" PlaceholderText="Track name to keep (e.g. Notes About Nothing)" />
+            <TextBox Grid.Row="1" Grid.Column="0" x:Name="CustomRuleBox" PlaceholderText="Track name to keep (Example: Trivia)" />
             <Button Grid.Row="1" Grid.Column="1" Content="Add" Click="AddRule_Click" />
             <Button Grid.Row="1" Grid.Column="2" Content="Remove selected" Click="RemoveRule_Click" />
         </Grid>
@@ -252,7 +261,7 @@
                     </Grid.ColumnDefinitions>
                     <TextBlock Grid.Column="0" Text="Job queue" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
                     <Button Grid.Column="1" x:Name="ClearSelectedJobButton" Content="Clear selected" Click="ClearSelectedJob_Click" IsEnabled="False" />
-                    <Button Grid.Column="2" x:Name="ClearCompletedJobsButton" Content="Clear completed" Click="ClearCompletedJobs_Click" IsEnabled="False" />
+                    <Button Grid.Column="2" x:Name="ClearCompletedJobsButton" Content="Clear finished" Click="ClearCompletedJobs_Click" ToolTipService.ToolTip="Clear completed and canceled jobs" IsEnabled="False" />
                     <Button Grid.Column="3" x:Name="ClearIssuesJobsButton" Content="Clear warnings &amp; errors" Click="ClearIssuesJobs_Click" IsEnabled="False" />
                     <Button Grid.Column="4" x:Name="CancelActiveJobsButton" Content="Cancel active" Click="CancelMux_Click" IsEnabled="False" />
                 </Grid>

@@ -99,8 +99,9 @@ public static class ReleaseInfoWriter
     }
 
     /// <summary>
-    /// The MUXED folder: &lt;dropped season folder&gt;\MUXED, or &lt;OutputRootOverride&gt;\MUXED when an output folder is set.
-    /// An override that already ends in MUXED is used as-is (never MUXED\MUXED).
+    /// The MUXED folder: &lt;parent of the dropped season folder&gt;\MUXED (one level back, e.g. Y:\S02 -> Y:\MUXED),
+    /// or &lt;dropped season folder&gt;\MUXED when the season folder has no parent (a drive root such as Y:\).
+    /// With an output folder set: &lt;OutputRootOverride&gt;\MUXED. An override that already ends in MUXED is used as-is (never MUXED\MUXED).
     /// </summary>
     public static string MuxedRoot(string droppedRoot, OutputNamingConfig naming)
     {
@@ -108,7 +109,7 @@ public static class ReleaseInfoWriter
         var over = naming.OutputRootOverride?.Trim().Trim('"');
         if (string.IsNullOrWhiteSpace(over))
         {
-            return Path.Combine(droppedRoot, MuxedFolderName);
+            return Path.Combine(DefaultMuxedBase(droppedRoot), MuxedFolderName);
         }
 
         var trimmed = over.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
@@ -121,6 +122,15 @@ public static class ReleaseInfoWriter
         return string.Equals(Path.GetFileName(trimmed), MuxedFolderName, StringComparison.OrdinalIgnoreCase)
             ? trimmed
             : Path.Combine(trimmed, MuxedFolderName);
+    }
+
+    /// <summary>Parent of the season folder, or the season folder itself when it is a drive root or has no parent.</summary>
+    public static string DefaultMuxedBase(string droppedRoot)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(droppedRoot);
+        var full = Path.TrimEndingDirectorySeparator(Path.GetFullPath(droppedRoot));
+        var parent = Path.GetDirectoryName(full);
+        return string.IsNullOrEmpty(parent) ? full : parent;
     }
 
     public static string SeasonOutputDirectory(string droppedRoot, OutputNamingConfig naming, int season)

@@ -128,7 +128,12 @@ public class PlannerTests
     public void ForcedRegex_RespectsDelimiters_AndSpaceIsNotOne(string name)
     {
         var plan = PlanSynthetic(Sub(2, "SubRip/SRT", "eng", name));
-        Assert.NotEqual(SubtitleCategory.Forced, plan.After.Single(t => t.SourceId == 2).Category);
+        // Not forced; a non-generic name with no custom rule is a named extra, dropped by default.
+        var t = plan.Before.Single(t => t.SourceId == 2);
+        Assert.NotEqual(SubtitleCategory.Forced, t.Category);
+        Assert.False(t.Forced);
+        Assert.Equal(TrackStatus.Dropped, t.Status);
+        Assert.Equal(TrackPlanner.NamedExtraDropReason, t.DropReason);
     }
 
     [Theory]
@@ -204,10 +209,11 @@ public class PlannerTests
 
         var noRules = new MuxRuleConfig();
         var without = PlanEpisode("S03E01", noRules);
-        // Without the custom rule the named extra is still detected by its non-generic name, so it keeps its name.
-        var notes = without.After.Single(t => t.SourceId == 38);
-        Assert.Equal(SubtitleCategory.Custom, notes.Category);
-        Assert.Equal("Notes About Nothing", notes.Name);
+        // Without the custom rule the named extra is dropped by default (the user is asked whether to add a rule).
+        var notes = without.Before.Single(t => t.SourceId == 38);
+        Assert.Equal(TrackStatus.Dropped, notes.Status);
+        Assert.Equal(TrackPlanner.NamedExtraDropReason, notes.DropReason);
+        Assert.DoesNotContain(without.After, t => t.SourceId == 38);
     }
 
     [Fact]
