@@ -123,11 +123,12 @@ jobs:
         run: |
           $out = "artifacts/release"
           New-Item -ItemType Directory -Force -Path $out | Out-Null
-          $portable = Join-Path $out "BatchMuxer-$env:RELEASE_VERSION-win-x64-portable.exe"
+          # Updater asset names: BatchMuxer-Portable.exe and BatchMuxer-Installer-v<version>.exe (+ .sha256 sidecars, version.txt).
+          $portable = Join-Path $out "BatchMuxer-Portable.exe"
           Copy-Item artifacts/portable/BatchMuxer.App.exe $portable
-          & $env:ISCC "/DMyAppVersion=$env:RELEASE_VERSION" "/DPublishDir=$(Resolve-Path artifacts/publish)" "/DOutputDir=$(Resolve-Path $out)" installer/BatchMuxer.iss
+          & $env:ISCC "/DMyAppVersion=$env:RELEASE_VERSION" "/DOutputBase=BatchMuxer-Installer-v$env:RELEASE_VERSION" "/DPublishDir=$(Resolve-Path artifacts/publish)" "/DOutputDir=$(Resolve-Path $out)" installer/BatchMuxer.iss
           if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE." }
-          $setup = Join-Path $out "BatchMuxer-$env:RELEASE_VERSION-win-x64-Setup.exe"
+          $setup = Join-Path $out "BatchMuxer-Installer-v$env:RELEASE_VERSION.exe"
           if (-not (Test-Path $setup)) { throw "Installer was not produced: $setup" }
           Get-ChildItem $out | ForEach-Object { Write-Host ("{0} ({1} bytes)" -f $_.Name, $_.Length) }
 
@@ -137,7 +138,7 @@ jobs:
         run: |
           # Sign only the installer here; the portable exe in artifacts/release is already signed.
           New-Item -ItemType Directory -Force -Path artifacts/installer | Out-Null
-          Move-Item "artifacts/release/BatchMuxer-$env:RELEASE_VERSION-win-x64-Setup.exe" artifacts/installer/
+          Move-Item "artifacts/release/BatchMuxer-Installer-v$env:RELEASE_VERSION.exe" artifacts/installer/
 
       - name: Sign installer (main pushes only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -155,14 +156,14 @@ jobs:
       - name: Return signed installer
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: pwsh
-        run: Move-Item "artifacts/installer/BatchMuxer-$env:RELEASE_VERSION-win-x64-Setup.exe" artifacts/release/ -Force
+        run: Move-Item "artifacts/installer/BatchMuxer-Installer-v$env:RELEASE_VERSION.exe" artifacts/release/ -Force
 
       - name: Verify installer and portable signatures (main pushes only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: pwsh
         run: |
           $failed = $false
-          foreach ($name in "BatchMuxer-$env:RELEASE_VERSION-win-x64-Setup.exe", "BatchMuxer-$env:RELEASE_VERSION-win-x64-portable.exe") {
+          foreach ($name in "BatchMuxer-Installer-v$env:RELEASE_VERSION.exe", "BatchMuxer-Portable.exe") {
             $sig = Get-AuthenticodeSignature -FilePath "artifacts/release/$name"
             Write-Host ("File: {0}" -f $name)
             Write-Host ("  Status: {0}" -f $sig.Status)
@@ -176,6 +177,17 @@ jobs:
             }
           }
           if ($failed) { throw "Installer or portable exe is not validly signed by CN=Andrew Rostad with a timestamp." }
+
+      - name: Write version.txt and per-file .sha256 sidecars (after signing)
+        shell: pwsh
+        run: |
+          $out = "artifacts/release"
+          [IO.File]::WriteAllText((Join-Path (Resolve-Path $out) 'version.txt'), "$env:RELEASE_VERSION`n", [Text.Encoding]::ASCII)
+          foreach ($name in "BatchMuxer-Installer-v$env:RELEASE_VERSION.exe", "BatchMuxer-Portable.exe") {
+            $hash = (Get-FileHash -Algorithm SHA256 -Path (Join-Path $out $name)).Hash.ToLowerInvariant()
+            [IO.File]::WriteAllText((Join-Path (Resolve-Path $out) "$name.sha256"), "$hash  $name`n", [Text.Encoding]::ASCII)
+          }
+          Get-ChildItem $out | ForEach-Object { Write-Host ("{0} ({1} bytes)" -f $_.Name, $_.Length) }
 
       - name: Write SHA256SUMS.txt (after signing)
         shell: pwsh

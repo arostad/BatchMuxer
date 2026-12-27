@@ -133,6 +133,7 @@ public partial class MainWindow : Window
         SetWindowIcon();
         SyncTitleBar();
         RunNotificationSelfTestIfRequested();
+        _ = RunStartupUpdateTasksAsync();
     }
 
     /// <summary>Verification hook: a season folder path on the command line is loaded at startup.</summary>
@@ -971,44 +972,132 @@ public partial class MainWindow : Window
         await dialog.ShowAsync();
     }
 
+    private bool _dialogOpen;
+
     private async void About_Click(object sender, RoutedEventArgs e)
     {
-        var panel = new StackPanel { Spacing = 8 };
-        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "BatchMuxer.png");
-        if (File.Exists(iconPath))
+        if (_dialogOpen)
         {
-            panel.Children.Add(new Image
-            {
-                Source = new BitmapImage(new Uri(iconPath)),
-                Width = 96,
-                Height = 96,
-                HorizontalAlignment = HorizontalAlignment.Left,
-            });
+            return;
         }
 
-        var credit = new TextBlock();
-        credit.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "App created by " });
-        credit.Inlines.Add(Link("Andy Rostad", "https://github.com/arostad"));
-        panel.Children.Add(credit);
-
-        var source = new TextBlock();
-        source.Inlines.Add(Link("Source", "https://github.com/arostad/BatchMuxer"));
-        panel.Children.Add(source);
-
-        var license = new TextBlock();
-        license.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "Released under the " });
-        license.Inlines.Add(Link("MIT License", "https://github.com/arostad/BatchMuxer/blob/main/LICENSE"));
-        panel.Children.Add(license);
-
-        var dialog = new ContentDialog
+        _dialogOpen = true;
+        try
         {
-            Title = "About BatchMuxer",
-            Content = panel,
-            CloseButtonText = "Close",
-            XamlRoot = RootGrid.XamlRoot,
-            RequestedTheme = RootGrid.ActualTheme,
-        };
-        await dialog.ShowAsync();
+            await ShowAboutAsync(null);
+        }
+        finally
+        {
+            _dialogOpen = false;
+        }
+    }
+
+    private async Task ShowAboutAsync(UpdateCheckResult? known)
+    {
+        var about = new AboutDialog(RootGrid.XamlRoot, _settings, () => _muxing || _busy, ApplyUpdateAsync, known);
+        about.SetTheme(RootGrid.ActualTheme);
+        await about.ShowAsync();
+    }
+
+    private async Task ApplyUpdateAsync(StagedUpdate staged)
+    {
+        UpdateInstaller.LaunchHelper(staged);
+        SaveSettings();
+        Close();
+        Application.Current.Exit();
+    }
+
+    /// <summary>Startup: shows a failed update from the last run, then runs the optional non-blocking launch check.</summary>
+    private async Task RunStartupUpdateTasksAsync()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(1.5));
+        var error = UpdateInstaller.TakeUpdateError();
+        if (error is not null)
+        {
+            await WaitForDialogSlotAsync();
+            _dialogOpen = true;
+            try
+            {
+                await ShowMessageAsync("Update failed", error);
+            }
+            finally
+            {
+                _dialogOpen = false;
+            }
+        }
+
+        if (!_settings.CheckForUpdatesAtLaunch)
+        {
+            return;
+        }
+
+        UpdateCheckResult result;
+        try
+        {
+            using var client = new UpdateClient(UpdateInstaller.CurrentVersionText);
+            result = await client.CheckAsync(UpdateInstaller.CurrentVersionText);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or InvalidOperationException)
+        {
+            return;
+        }
+
+        // Silent on launch: failures never pop up, and only a newer version is offered.
+        if (!result.Succeeded || !result.IsNewer || result.RemoteVersion is null)
+        {
+            return;
+        }
+
+        while (_muxing || _busy)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(2));
+        }
+
+        await WaitForDialogSlotAsync();
+        _dialogOpen = true;
+        try
+        {
+            var offer = new ContentDialog
+            {
+                Title = "Update available",
+                Content = new TextBlock
+                {
+                    Text = $"BatchMuxer v{result.RemoteVersion} is available (you have v{UpdateInstaller.CurrentVersionText}). Download and install it now?",
+                    TextWrapping = TextWrapping.Wrap,
+                },
+                PrimaryButtonText = "Update",
+                CloseButtonText = "Later",
+                DefaultButton = ContentDialogButton.Primary,
+                XamlRoot = RootGrid.XamlRoot,
+                RequestedTheme = RootGrid.ActualTheme,
+            };
+            if (await offer.ShowAsync() != ContentDialogResult.Primary || _muxing || _busy)
+            {
+                return;
+            }
+        }
+        finally
+        {
+            _dialogOpen = false;
+        }
+
+        _dialogOpen = true;
+        try
+        {
+            await ShowAboutAsync(result);
+        }
+        finally
+        {
+            _dialogOpen = false;
+        }
+    }
+
+    private async Task WaitForDialogSlotAsync()
+    {
+        while (_dialogOpen || _settingsOpen)
+        {
+            await Task.Delay(500);
+        }
     }
 
     private async void Lookup_Click(object sender, RoutedEventArgs e)

@@ -50,7 +50,10 @@ SolidCompression=yes
 LZMAUseSeparateProcess=yes
 WizardStyle=modern
 OutputDir={#OutputDir}
-OutputBaseFilename=BatchMuxer-{#MyAppVersion}-win-x64-Setup
+#ifndef OutputBase
+  #define OutputBase "BatchMuxer-Installer-v" + MyAppVersion
+#endif
+OutputBaseFilename={#OutputBase}
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
