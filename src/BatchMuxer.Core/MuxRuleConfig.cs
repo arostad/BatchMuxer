@@ -110,11 +110,6 @@ public sealed class MuxRuleConfig
 
     public ThemePreference Theme { get; set; } = ThemePreference.System;
 
-    /// <summary>Defaults matching Andy's Seinfeld examples, including the "Notes About Nothing" custom rule.</summary>
-    public static MuxRuleConfig CreateDefault()
-    {
-        var config = new MuxRuleConfig();
-        config.CustomRules.Add(new CustomTrackRule("Notes About Nothing"));
-        return config;
-    }
+    /// <summary>Fresh-install defaults: no show name, year, quality tag, or custom track rules.</summary>
+    public static MuxRuleConfig CreateDefault() => new();
 }

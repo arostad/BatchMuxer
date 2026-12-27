@@ -151,9 +151,13 @@ public partial class MainWindow : Window
 
     private void LoadSettingsIntoUi()
     {
-        ShowBox.Text = Rules.Naming.ShowName;
-        YearBox.Text = Rules.Naming.Year?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
-        TagBox.Text = Rules.Naming.QualityTag;
+        // Show, IMDb year, and quality tag describe the loaded season, so every launch starts blank until a folder is loaded.
+        Rules.Naming.ShowName = string.Empty;
+        Rules.Naming.Year = null;
+        Rules.Naming.QualityTag = string.Empty;
+        ShowBox.Text = string.Empty;
+        YearBox.Text = string.Empty;
+        TagBox.Text = string.Empty;
         OriginalBox.SelectedIndex = (int)Rules.OriginalLanguageMode;
         ManualLangBox.Text = Rules.ManualOriginalLanguage;
         ManualLangBox.IsEnabled = Rules.OriginalLanguageMode == OriginalLanguageMode.Manual;
@@ -187,6 +191,19 @@ public partial class MainWindow : Window
     {
         ReadSettingsFromUi();
         SettingsStore.Save(_settings);
+    }
+
+    private void TagBox_TextChanged(object sender, object e)
+    {
+        if (!_applyingAutoTag
+            && _autoQualityTag is not null
+            && !string.Equals(TagBox.Text.Trim(), _autoQualityTag, StringComparison.OrdinalIgnoreCase))
+        {
+            // The user changed the auto-filled tag; later season loads must not replace their choice.
+            _autoQualityTag = null;
+        }
+
+        Settings_Changed(sender, e);
     }
 
     private void Settings_Changed(object sender, object e)
@@ -342,6 +359,7 @@ public partial class MainWindow : Window
                 FolderText.Text = $"{path}  (mkvmerge.exe not found; install MKVToolNix to read tracks)";
             }
 
+            AutoFillQualityTag(_scan);
             ReplanAll();
             if (_episodes.Count > 0)
             {
@@ -397,6 +415,43 @@ public partial class MainWindow : Window
         {
             await ShowMessageAsync("Double episode check", DoubleEpisodeValidator.BuildDialogText(anomalies));
         }
+    }
+
+    /// <summary>Quality tag filled automatically for the last loaded season, so the next season can replace it.</summary>
+    private string? _autoQualityTag;
+    private bool _applyingAutoTag;
+
+    /// <summary>
+    /// When the quality tag is blank (or still the tag auto-filled for the previous season), fill it from the loaded
+    /// season's release names, e.g. "2160p"/"UHD" -> "4k". A tag the user typed is never replaced.
+    /// </summary>
+    private void AutoFillQualityTag(SeasonScan scan)
+    {
+        var current = TagBox.Text.Trim();
+        var replaceable = current.Length == 0
+            || (_autoQualityTag is not null && string.Equals(current, _autoQualityTag, StringComparison.OrdinalIgnoreCase));
+        if (!replaceable)
+        {
+            return;
+        }
+
+        var detected = QualityTagDetector.Detect(scan.DroppedRoot, scan.Episodes.Select(e => e.ReleaseName));
+        if (detected is null && current.Length == 0)
+        {
+            return;
+        }
+
+        _autoQualityTag = detected;
+        _applyingAutoTag = true;
+        try
+        {
+            TagBox.Text = detected ?? string.Empty;
+        }
+        finally
+        {
+            _applyingAutoTag = false;
+        }
+        ReadSettingsFromUi();
     }
 
     private void ReplanAll()

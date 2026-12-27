@@ -9,10 +9,18 @@ public class PlannerTests
 
     private static MkvIdentification Load(string name) => MkvIdentification.Parse(File.ReadAllText(FixturePath(name)));
 
+    /// <summary>Andy's Seinfeld rules: defaults plus the "Notes About Nothing" custom rule he adds for this show.</summary>
+    internal static MuxRuleConfig SeinfeldRules()
+    {
+        var config = MuxRuleConfig.CreateDefault();
+        config.CustomRules.Add(new CustomTrackRule("Notes About Nothing"));
+        return config;
+    }
+
     private static EpisodeMuxPlan PlanEpisode(string episode, MuxRuleConfig? config = null)
     {
         var before = Load($"{episode}_before.json");
-        return TrackPlanner.Plan(before, config ?? MuxRuleConfig.CreateDefault(), before.FileName ?? episode);
+        return TrackPlanner.Plan(before, config ?? SeinfeldRules(), before.FileName ?? episode);
     }
 
     private static string Describe(PlannedTrack t) =>
@@ -190,7 +198,7 @@ public class PlannerTests
     [Fact]
     public void CustomRule_KeepsName_AndIsOptional()
     {
-        var withRule = PlanEpisode("S03E01");
+        var withRule = PlanEpisode("S03E01", SeinfeldRules());
         Assert.Equal("Notes About Nothing", withRule.After[^1].Name);
         Assert.Equal(SubtitleCategory.Custom, withRule.After[^1].Category);
 
@@ -313,5 +321,5 @@ public class PlannerTests
     }
 
     private static EpisodeMuxPlan PlanSynthetic(params MkvTrack[] subs) =>
-        TrackPlanner.Plan(Synthetic(subs), MuxRuleConfig.CreateDefault(), @"C:\Media\Season03\synthetic.mkv");
+        TrackPlanner.Plan(Synthetic(subs), SeinfeldRules(), @"C:\Media\Season03\synthetic.mkv");
 }
