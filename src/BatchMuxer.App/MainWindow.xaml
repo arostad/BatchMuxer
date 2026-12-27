@@ -10,6 +10,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -49,7 +50,7 @@
                 <ComboBoxItem Content="Dark" />
             </ComboBox>
             <Button Grid.Column="3" Content="About" Click="About_Click" VerticalAlignment="Bottom" />
-            <Button Grid.Column="4" x:Name="MuxButton" Content="Mux Season" Click="MuxSeason_Click" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Bottom" IsEnabled="False" />
+            <Button Grid.Column="4" x:Name="MuxButton" Content="MUX Files" ToolTipService.ToolTip="Mux the loaded files into the MUXED folder" Click="MuxSeason_Click" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Bottom" IsEnabled="False" />
         </Grid>
 
         <!-- Output and global settings -->
@@ -106,8 +107,40 @@
             <Button Grid.Column="3" Content="Clear" Click="ClearOutputFolder_Click" ToolTipService.ToolTip="Use the default: &lt;season folder&gt;\MUXED" />
         </Grid>
 
+        <!-- Mux progress: current file + total, with Cancel. Stays briefly after the run to show the summary. -->
+        <Border x:Name="MuxProgressPanel" Grid.Row="4" Visibility="Collapsed" BorderThickness="1" CornerRadius="4" Padding="12,8" BorderBrush="{ThemeResource CardStrokeColorDefaultBrush}" Background="{ThemeResource CardBackgroundFillColorDefaultBrush}">
+            <Grid ColumnSpacing="12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Grid.Column="0" Spacing="4">
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="CurrentFileText" Text="Current file:" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" x:Name="CurrentFilePercentText" Text="0%" MinWidth="44" TextAlignment="Right" VerticalAlignment="Center" />
+                    </Grid>
+                    <ProgressBar x:Name="CurrentFileProgress" Minimum="0" Maximum="100" Value="0" Height="10" />
+                    <Grid ColumnSpacing="8">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock x:Name="TotalFilesText" Text="Total: 0 of 0 files" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                        <TextBlock Grid.Column="1" x:Name="TotalPercentText" Text="0%" MinWidth="44" TextAlignment="Right" VerticalAlignment="Center" />
+                    </Grid>
+                    <ProgressBar x:Name="TotalProgress" Minimum="0" Maximum="100" Value="0" Height="10" />
+                    <TextBlock x:Name="MuxSummaryText" Visibility="Collapsed" TextWrapping="Wrap" Opacity="0.9" />
+                </StackPanel>
+                <Button Grid.Column="1" x:Name="CancelMuxButton" Content="Cancel" Click="CancelMux_Click" VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+
         <!-- Episodes + Before / After -->
-        <Grid Grid.Row="4" ColumnSpacing="8">
+        <Grid Grid.Row="5" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" MinWidth="0" />
                 <ColumnDefinition Width="2*" MinWidth="0" />
@@ -171,7 +204,7 @@
         </Grid>
 
         <!-- Custom rules -->
-        <Grid Grid.Row="5" ColumnSpacing="8" RowSpacing="4">
+        <Grid Grid.Row="6" ColumnSpacing="8" RowSpacing="4">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
@@ -186,8 +219,8 @@
             <Button Grid.Row="1" Grid.Column="1" Content="Add" Click="AddRule_Click" />
             <Button Grid.Row="1" Grid.Column="2" Content="Remove selected" Click="RemoveRule_Click" />
         </Grid>
-        <ListView Grid.Row="6" x:Name="CustomRulesList" MaxHeight="120" SelectionMode="Single" />
+        <ListView Grid.Row="7" x:Name="CustomRulesList" MaxHeight="120" SelectionMode="Single" />
 
-        <ProgressBar x:Name="Progress" Grid.Row="6" VerticalAlignment="Bottom" IsIndeterminate="False" Visibility="Collapsed" />
+        <ProgressBar x:Name="Progress" Grid.Row="7" VerticalAlignment="Bottom" IsIndeterminate="False" Visibility="Collapsed" />
     </Grid>
 </Window>

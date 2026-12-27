@@ -461,6 +461,9 @@ public partial class MainWindow : Window
             return;
         }
 
+        // The After preview and the mux both name files from Rules.Naming, so read the visible Quality tag first.
+        Rules.Naming.QualityTag = TagBox.Text.Trim();
+
         foreach (var item in _episodes)
         {
             if (item.Probe is null)
@@ -559,6 +562,35 @@ public partial class MainWindow : Window
         SettingsStore.Save(_settings);
     }
 
+    private CancellationTokenSource? _muxCts;
+    private bool _muxing;
+
+    private void CancelMux_Click(object sender, RoutedEventArgs e)
+    {
+        if (_muxCts is { IsCancellationRequested: false })
+        {
+            CancelMuxButton.IsEnabled = false;
+            MuxSummaryText.Text = "Canceling...";
+            MuxSummaryText.Visibility = Visibility.Visible;
+            _muxCts.Cancel();
+        }
+    }
+
+    private void ApplyMuxProgress(MuxProgress p)
+    {
+        var currentName = string.IsNullOrEmpty(p.CurrentOutputFileName) ? string.Empty : " " + p.CurrentOutputFileName;
+        CurrentFileText.Text = p.Phase == MuxPhase.Muxing
+            ? $"Current file:{currentName}"
+            : p.Phase == MuxPhase.WritingReleaseInfo ? "Writing Release Info.txt" : CurrentFileText.Text;
+        CurrentFilePercentText.Text = $"{Math.Round(p.CurrentFilePercent):0}%";
+        CurrentFileProgress.Value = p.CurrentFilePercent;
+
+        var shown = p.Phase == MuxPhase.Muxing ? p.FileIndex : p.CompletedFiles;
+        TotalFilesText.Text = $"Total: {shown} of {p.TotalFiles} files";
+        TotalPercentText.Text = $"{Math.Round(p.OverallPercent):0}%";
+        TotalProgress.Value = p.OverallPercent;
+    }
+
     private async void MuxSeason_Click(object sender, RoutedEventArgs e)
     {
         if (_scan is null || _busy)
@@ -569,116 +601,115 @@ public partial class MainWindow : Window
         ReadSettingsFromUi();
         if (string.IsNullOrWhiteSpace(Rules.Naming.ShowName))
         {
-            await ShowMessageAsync("Mux Season", "Enter the show name first.");
+            await ShowMessageAsync("MUX Files", "Enter the show name first.");
             return;
         }
 
         var missing = _episodes.Where(i => i.Source.Season is null || i.Source.Episode is null).ToList();
         if (missing.Count > 0)
         {
-            await ShowMessageAsync("Mux Season", "Could not read a season/episode number from: " + string.Join(", ", missing.Select(m => m.Source.ReleaseName)));
+            await ShowMessageAsync("MUX Files", "Could not read a season/episode number from: " + string.Join(", ", missing.Select(m => m.Source.ReleaseName)));
             return;
         }
 
         _busy = true;
+        _muxing = true;
         MuxButton.IsEnabled = false;
-        Progress.Visibility = Visibility.Visible;
-        var runner = new MkvMergeRunner(Rules.MkvMergePath);
-        var done = 0;
-        var warned = 0;
-        var runIssues = new List<MuxIssue>();
+        Progress.Visibility = Visibility.Collapsed;
+        MuxProgressPanel.Visibility = Visibility.Visible;
+        MuxSummaryText.Visibility = Visibility.Collapsed;
+        CancelMuxButton.Visibility = Visibility.Visible;
+        CancelMuxButton.IsEnabled = true;
+        ApplyMuxProgress(new MuxProgress(0, _episodes.Count, 0, string.Empty, 0, 0, MuxPhase.Muxing));
+        CurrentFileText.Text = "Current file:";
+
+        var cts = new CancellationTokenSource();
+        _muxCts = cts;
+        var scan = _scan;
+        var items = _episodes.Select(i => new SeasonMuxItem
+        {
+            Source = i.Source,
+            EpisodeLabel = i.Label,
+            Probe = i.Probe,
+            ProbeError = i.Error,
+        }).ToList();
+        var reportedProbeFailures = _issues.UnacknowledgedIssues
+            .Where(i => i.Stage == MuxIssueStage.Probe)
+            .Select(i => i.FilePath)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var progress = new Progress<MuxProgress>(ApplyMuxProgress);
+        var muxer = new SeasonMuxer(new MkvMergeRunner(Rules.MkvMergePath));
+
+        SeasonMuxResult result;
         try
         {
-            foreach (var item in _episodes)
+            result = await Task.Run(() => muxer.RunAsync(scan.DroppedRoot, Rules, items, reportedProbeFailures, progress, cts.Token));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
+        {
+            result = new SeasonMuxResult { TotalFiles = items.Count };
+            result.Issues.Add(new MuxIssue
             {
-                if (item.Probe is null || item.Source.Season is not int s || item.Source.Episode is not int ep)
-                {
-                    // Probe failures were recorded when the folder was loaded; record anything else here.
-                    if (!_issues.UnacknowledgedIssues.Any(i => i.Stage == MuxIssueStage.Probe && string.Equals(i.FilePath, item.Source.InputPath, StringComparison.OrdinalIgnoreCase)))
-                    {
-                        runIssues.Add(new MuxIssue
-                        {
-                            Severity = MuxIssueSeverity.Error,
-                            Stage = MuxIssueStage.Probe,
-                            FilePath = item.Source.InputPath,
-                            EpisodeLabel = item.Label,
-                            Message = item.Error ?? "Episode was not read, so it was not muxed.",
-                        });
-                    }
-
-                    continue;
-                }
-
-                var output = ReleaseInfoWriter.EpisodeOutputPath(_scan.DroppedRoot, Rules.Naming, s, ep, item.Source.EpisodeEnd);
-                Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-                var plan = TrackPlanner.Plan(item.Probe, Rules, item.Source.InputPath, output);
-                try
-                {
-                    var outcome = await runner.RemuxDetailedAsync(plan.MkvMergeArguments, item.Source.InputPath, item.Label);
-                    if (outcome.Issue is { } issue)
-                    {
-                        runIssues.Add(issue);
-                        if (issue.Severity == MuxIssueSeverity.Warning)
-                        {
-                            warned++;
-                            done++;
-                        }
-                    }
-                    else
-                    {
-                        done++;
-                    }
-                }
-                catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
-                {
-                    runIssues.Add(new MuxIssue
-                    {
-                        Severity = MuxIssueSeverity.Error,
-                        Stage = MuxIssueStage.Mux,
-                        FilePath = item.Source.InputPath,
-                        EpisodeLabel = item.Label,
-                        Message = ex.Message,
-                    });
-                }
-
-                Progress.Value = 100.0 * (done + runIssues.Count) / _episodes.Count;
-            }
-
-            var seasons = _episodes.Where(i => i.Source.Season is not null).Select(i => i.Source.Season!.Value).Distinct().ToList();
-            foreach (var season in seasons)
-            {
-                var inSeason = _episodes.Where(i => i.Source.Season == season).Select(i => i.Source);
-                await ReleaseInfoWriter.WriteAsync(ReleaseInfoWriter.ReleaseInfoPath(_scan.DroppedRoot, Rules.Naming, season), inSeason);
-            }
+                Severity = MuxIssueSeverity.Error,
+                Stage = MuxIssueStage.Mux,
+                FilePath = scan.DroppedRoot,
+                EpisodeLabel = string.Empty,
+                Message = ex.Message,
+            });
         }
         finally
         {
-            Progress.Visibility = Visibility.Collapsed;
-            Progress.Value = 0;
-            MuxButton.IsEnabled = true;
+            _muxCts = null;
+            cts.Dispose();
+            _muxing = false;
             _busy = false;
+            CancelMuxButton.Visibility = Visibility.Collapsed;
+            MuxButton.IsEnabled = _episodes.Any(i => i.Probe is not null);
         }
 
-        if (runIssues.Count == 0 && _issues.HasUnacknowledgedIssues)
+        if (result.Canceled)
+        {
+            MuxSummaryText.Text = $"Canceled. Muxed {result.Done} of {result.TotalFiles} files; the unfinished file was deleted.";
+        }
+        else
+        {
+            MuxSummaryText.Text = $"Done. Muxed {result.Done} of {result.TotalFiles} files."
+                + (result.Warned > 0 ? $" {result.Warned} finished with warnings." : string.Empty)
+                + (result.Issues.Count > result.Warned ? $" {result.Issues.Count - result.Warned} failed." : string.Empty);
+        }
+
+        MuxSummaryText.Visibility = Visibility.Visible;
+        _ = HideMuxSummaryLaterAsync();
+
+        if (result.Canceled)
+        {
+            return;
+        }
+
+        if (result.Issues.Count == 0 && _issues.HasUnacknowledgedIssues)
         {
             // Earlier probe errors are still waiting for acknowledgement; keep the pinned banner as the result.
             return;
         }
 
-        if (runIssues.Count > 0)
+        if (result.Issues.Count > 0)
         {
             // The pinned banner and the notification replace the summary dialog; the banner stays until acknowledged.
-            ReportIssues(runIssues, "mux");
+            ReportIssues(result.Issues, "mux");
             return;
         }
 
-        var summary = $"Muxed {done} of {_episodes.Count} episodes.";
-        if (warned > 0)
-        {
-            summary += $" {warned} finished with warnings.";
-        }
+        await ShowMessageAsync("MUX Files", MuxSummaryText.Text.Replace("Done. ", string.Empty));
+    }
 
-        await ShowMessageAsync("Mux Season", summary);
+    /// <summary>Leaves the finished/canceled summary visible for a few seconds, then hides the progress panel.</summary>
+    private async Task HideMuxSummaryLaterAsync()
+    {
+        await Task.Delay(TimeSpan.FromSeconds(8));
+        if (!_muxing)
+        {
+            MuxProgressPanel.Visibility = Visibility.Collapsed;
+        }
     }
 
     private void ReportIssues(IReadOnlyList<MuxIssue> issues, string stage)

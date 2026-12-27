@@ -167,6 +167,10 @@ public sealed class MkvMergeRunner
         {
             (exitCode, stdout, stderr) = await RunAsync(exe, arguments, progress, cancellationToken).ConfigureAwait(false);
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return RemuxOutcome.CanceledResult;
+        }
         catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {
             return new RemuxOutcome(null, new MuxIssue
@@ -178,6 +182,12 @@ public sealed class MkvMergeRunner
                 ExitCode = null,
                 Message = "Could not run mkvmerge: " + ex.Message,
             });
+        }
+
+        if (cancellationToken.IsCancellationRequested)
+        {
+            DeletePartialOutput(OutputPathFromArguments(arguments));
+            return RemuxOutcome.CanceledResult;
         }
 
         progress?.Report(100);
@@ -268,6 +278,7 @@ public sealed class MkvMergeRunner
 
     private static async Task<(int ExitCode, string Stdout, string Stderr)> RunAsync(string exe, IReadOnlyList<string> arguments, IProgress<int>? progress, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var psi = new ProcessStartInfo(exe)
         {
             UseShellExecute = false,
@@ -284,26 +295,131 @@ public sealed class MkvMergeRunner
         using var process = new Process { StartInfo = psi };
         process.Start();
 
-        var stderrTask = process.StandardError.ReadToEndAsync(cancellationToken);
+        // Canceling kills mkvmerge (and anything it started), then removes the half-written output file.
+        await using var killOnCancel = cancellationToken.Register(() => KillTree(process));
+
+        var stderrTask = process.StandardError.ReadToEndAsync(CancellationToken.None);
         var stdout = new StringBuilder();
-        while (await process.StandardOutput.ReadLineAsync(cancellationToken).ConfigureAwait(false) is { } line)
+        try
         {
-            if (progress is not null && line.StartsWith("#GUI#progress ", StringComparison.Ordinal))
+            // Plain mkvmerge rewrites "Progress: 42%" with carriage returns, so split on both '\r' and '\n'.
+            await foreach (var line in ReadLinesAsync(process.StandardOutput, cancellationToken).ConfigureAwait(false))
             {
-                var text = line["#GUI#progress ".Length..].TrimEnd('%');
-                if (int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var pct))
+                if (MuxProgressMath.TryParseProgressLine(line, out var pct))
                 {
-                    progress.Report(pct);
+                    progress?.Report(pct);
+                    continue;
                 }
 
-                continue;
+                stdout.AppendLine(line);
             }
 
-            stdout.AppendLine(line);
+            await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            KillTree(process);
+            await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
+            await stderrTask.ConfigureAwait(false);
+            DeletePartialOutput(OutputPathFromArguments(arguments));
+            throw;
         }
 
-        await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
         return (process.ExitCode, stdout.ToString(), await stderrTask.ConfigureAwait(false));
+    }
+
+    /// <summary>Yields stdout lines terminated by '\n', '\r\n', or a bare '\r'.</summary>
+    private static async IAsyncEnumerable<string> ReadLinesAsync(StreamReader reader, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken)
+    {
+        var buffer = new char[1024];
+        var line = new StringBuilder();
+        while (true)
+        {
+            var read = await reader.ReadAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
+            if (read == 0)
+            {
+                break;
+            }
+
+            for (var i = 0; i < read; i++)
+            {
+                var c = buffer[i];
+                if (c is '\r' or '\n')
+                {
+                    if (line.Length > 0)
+                    {
+                        yield return line.ToString();
+                        line.Clear();
+                    }
+                }
+                else
+                {
+                    line.Append(c);
+                }
+            }
+        }
+
+        if (line.Length > 0)
+        {
+            yield return line.ToString();
+        }
+    }
+
+    private static void KillTree(Process process)
+    {
+        try
+        {
+            if (!process.HasExited)
+            {
+                process.Kill(entireProcessTree: true);
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)
+        {
+            // Already exited.
+        }
+    }
+
+    /// <summary>The --output / -o value in an mkvmerge argument list, or null.</summary>
+    public static string? OutputPathFromArguments(IReadOnlyList<string> arguments)
+    {
+        for (var i = 0; i < arguments.Count - 1; i++)
+        {
+            if (arguments[i] is "--output" or "-o")
+            {
+                return arguments[i + 1];
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>Deletes a canceled mux's partial output, retrying briefly while the killed process releases the file.</summary>
+    public static bool DeletePartialOutput(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return true;
+        }
+
+        for (var attempt = 0; attempt < 20; attempt++)
+        {
+            try
+            {
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+
+                return true;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                Thread.Sleep(100);
+            }
+        }
+
+        return !File.Exists(path);
     }
 }
 
@@ -313,5 +429,10 @@ public sealed record ProbeOutcome(MkvIdentification? Identification, int? ExitCo
 /// <summary>Result of one mux. <see cref="Issue"/> is null only for a clean exit code 0.</summary>
 public sealed record RemuxOutcome(int? ExitCode, MuxIssue? Issue)
 {
-    public bool Completed => Issue is null || Issue.Severity == MuxIssueSeverity.Warning;
+    public bool Completed => !Canceled && (Issue is null || Issue.Severity == MuxIssueSeverity.Warning);
+
+    /// <summary>True when the mux was canceled; the partial output file has been deleted.</summary>
+    public bool Canceled { get; init; }
+
+    public static RemuxOutcome CanceledResult { get; } = new(null, null) { Canceled = true };
 }
