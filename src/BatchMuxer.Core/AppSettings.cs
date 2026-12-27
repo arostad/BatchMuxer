@@ -8,6 +8,7 @@ public sealed class AppSettings
 
     public const int MinConcurrentJobs = 1;
     public const int MaxConcurrentJobsLimit = 4;
+    public const int DefaultConcurrentJobs = 3;
 
     public int Schema { get; set; }
 
@@ -19,8 +20,8 @@ public sealed class AppSettings
     /// <summary>Check for updates when the app starts.</summary>
     public bool CheckForUpdatesAtLaunch { get; set; } = true;
 
-    /// <summary>Maximum number of mux jobs to run concurrently (1..4). Default is 1.</summary>
-    public int MaxConcurrentJobs { get; set; } = 1;
+    /// <summary>Maximum number of mux jobs to run concurrently (1..4). Default is 3.</summary>
+    public int MaxConcurrentJobs { get; set; } = DefaultConcurrentJobs;
 
 
     /// <summary>User-chosen mkvmerge.exe path. Null/empty: auto-detect.</summary>

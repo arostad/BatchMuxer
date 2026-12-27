@@ -21,7 +21,7 @@ public sealed class SettingsDraft
     public required MuxRuleConfig Rules { get; init; }
     public string? DefaultOutputFolder { get; set; }
     public bool CheckForUpdatesAtLaunch { get; set; }
-    public int MaxConcurrentJobs { get; set; } = 1;
+    public int MaxConcurrentJobs { get; set; } = AppSettings.DefaultConcurrentJobs;
     public string? MkvMergePathOverride { get; set; }
 
     public static SettingsDraft From(AppSettings settings) => new()

@@ -135,6 +135,15 @@ public class JobQueueTests
         Assert.True(JobQueueLogic.CanClearEntry(new JobQueueEntry { Status = JobStatus.Canceled }));
     }
 
+    [Fact]
+    public void AppSettings_DefaultsMaxConcurrentJobsToThree()
+    {
+        Assert.Equal(3, new AppSettings().MaxConcurrentJobs);
+        var loaded = System.Text.Json.JsonSerializer.Deserialize<AppSettings>("{}")!;
+        loaded.NormalizeAfterLoad();
+        Assert.Equal(3, loaded.MaxConcurrentJobs);
+    }
+
     [Theory]
     [InlineData(-5, 1)]
     [InlineData(0, 1)]
