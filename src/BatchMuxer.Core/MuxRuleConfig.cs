@@ -77,7 +77,28 @@ public sealed class MuxRuleConfig
     /// <summary>Language written to video tracks whose language is und/zxx/missing.</summary>
     public string VideoDefaultLanguage { get; set; } = "eng";
 
+    /// <summary>Drop subtitle tracks whose language is not in <see cref="PreferredLanguages"/>. (Kept name for older settings files.)</summary>
     public bool DropNonEnglishSubtitles { get; set; } = true;
+
+    /// <summary>
+    /// Languages to keep for subtitles, comma/space separated ISO 639 codes (e.g. "eng" or "eng, fre").
+    /// "all" or "*" keeps every language.
+    /// </summary>
+    public string PreferredLanguages { get; set; } = "eng";
+
+    /// <summary>True when the subtitle language is one of <see cref="PreferredLanguages"/> (or all languages are kept).</summary>
+    public bool IsPreferredLanguage(string? language, string? languageIetf = null)
+    {
+        var preferred = (PreferredLanguages ?? string.Empty)
+            .Split([',', ';', ' ', '	'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (preferred.Length == 0 || preferred.Any(p => p is "*" || p.Equals("all", StringComparison.OrdinalIgnoreCase)))
+        {
+            return true;
+        }
+
+        var code = LanguageCodes.Normalize(!string.IsNullOrWhiteSpace(languageIetf) ? languageIetf : language);
+        return preferred.Any(p => LanguageCodes.Normalize(p) == code);
+    }
 
     /// <summary>Drop audio and subtitle tracks with the commentary flag or a commentary name.</summary>
     public bool DropCommentaryTracks { get; set; } = true;
@@ -102,10 +123,64 @@ public sealed class MuxRuleConfig
 
     public bool IncludeChapters { get; set; } = true;
 
-    /// <summary>Global tags are never included. Always true.</summary>
-    public bool StripGlobalTags => true;
+    /// <summary>Strip global (container) tags and track tags. Default true.</summary>
+    public bool StripGlobalTags { get; set; } = true;
 
     public bool ClearContainerTitle { get; set; } = true;
+
+    /// <summary>Name written to standard (non-forced, non-SDH) subtitle tracks. Blank: no track name.</summary>
+    public string StandardSubtitleName { get; set; } = string.Empty;
+
+    /// <summary>Name written to SDH subtitle tracks.</summary>
+    public string SdhSubtitleName { get; set; } = "SDH";
+
+    /// <summary>Set the hearing-impaired flag on SDH subtitle tracks.</summary>
+    public bool SetSdhHearingImpairedFlag { get; set; } = true;
+
+    /// <summary>Returns an error message for the first invalid subtitle regex, or null when both are valid.</summary>
+    public string? ValidateRegexes()
+        => ValidateRegex(ForcedSubtitleRegex, "Forced / Signs") ?? ValidateRegex(SdhSubtitleRegex, "SDH / CC");
+
+    public static string? ValidateRegex(string? pattern, string label)
+    {
+        if (string.IsNullOrWhiteSpace(pattern))
+        {
+            return $"{label} regex is empty.";
+        }
+
+        try
+        {
+            _ = new System.Text.RegularExpressions.Regex(pattern, System.Text.RegularExpressions.RegexOptions.IgnoreCase, TimeSpan.FromSeconds(1));
+            return null;
+        }
+        catch (ArgumentException ex)
+        {
+            return $"{label} regex is not valid: {ex.Message}";
+        }
+    }
+
+    /// <summary>Restores the factory track rules, keeping custom track rules, naming, mkvmerge path, and theme.</summary>
+    public void ResetRulesToDefaults()
+    {
+        var d = CreateDefault();
+        VideoDefaultLanguage = d.VideoDefaultLanguage;
+        DropNonEnglishSubtitles = d.DropNonEnglishSubtitles;
+        PreferredLanguages = d.PreferredLanguages;
+        DropCommentaryTracks = d.DropCommentaryTracks;
+        DropAllAttachments = d.DropAllAttachments;
+        PreferSrtOverPgs = d.PreferSrtOverPgs;
+        ForcedSubtitleRegex = d.ForcedSubtitleRegex;
+        SdhSubtitleRegex = d.SdhSubtitleRegex;
+        CommentaryNameRegex = d.CommentaryNameRegex;
+        OriginalLanguageMode = d.OriginalLanguageMode;
+        ManualOriginalLanguage = d.ManualOriginalLanguage;
+        IncludeChapters = d.IncludeChapters;
+        StripGlobalTags = d.StripGlobalTags;
+        ClearContainerTitle = d.ClearContainerTitle;
+        StandardSubtitleName = d.StandardSubtitleName;
+        SdhSubtitleName = d.SdhSubtitleName;
+        SetSdhHearingImpairedFlag = d.SetSdhHearingImpairedFlag;
+    }
 
     public OutputNamingConfig Naming { get; set; } = new();
 

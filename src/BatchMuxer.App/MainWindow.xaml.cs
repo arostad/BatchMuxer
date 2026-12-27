@@ -193,12 +193,9 @@ public partial class MainWindow : Window
         ShowBox.Text = string.Empty;
         YearBox.Text = string.Empty;
         TagBox.Text = string.Empty;
-        OriginalBox.SelectedIndex = (int)Rules.OriginalLanguageMode;
-        ManualLangBox.Text = Rules.ManualOriginalLanguage;
-        ManualLangBox.IsEnabled = Rules.OriginalLanguageMode == OriginalLanguageMode.Manual;
-        ChaptersBox.IsChecked = Rules.IncludeChapters;
-        OutputFolderBox.Text = Rules.Naming.OutputRootOverride ?? string.Empty;
-        ThemeBox.SelectedIndex = (int)Rules.Theme;
+        Rules.Naming.OutputRootOverride = null;
+        OutputFolderBox.Text = _settings.DefaultOutputFolder ?? string.Empty;
+        UpdateOutputFolderPlaceholder();
         foreach (var rule in Rules.CustomRules)
         {
             _customRules.Add(rule.NamePattern);
@@ -210,16 +207,9 @@ public partial class MainWindow : Window
         Rules.Naming.ShowName = ShowBox.Text.Trim();
         Rules.Naming.Year = int.TryParse(YearBox.Text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var y) ? y : null;
         Rules.Naming.QualityTag = TagBox.Text.Trim();
-        if (OriginalBox.SelectedIndex >= 0)
-        {
-            Rules.OriginalLanguageMode = (OriginalLanguageMode)OriginalBox.SelectedIndex;
-        }
-
-        Rules.ManualOriginalLanguage = ManualLangBox.Text.Trim();
-        Rules.IncludeChapters = ChaptersBox.IsChecked == true;
         var outputFolder = OutputFolderBox.Text.Trim().Trim('"');
-        Rules.Naming.OutputRootOverride = outputFolder.Length == 0 ? null : outputFolder;
-        ManualLangBox.IsEnabled = Rules.OriginalLanguageMode == OriginalLanguageMode.Manual;
+        // The default output folder is stored separately; only a different folder typed here is a per-season override.
+        Rules.Naming.OutputRootOverride = outputFolder.Length == 0 || PathsEqual(outputFolder, _settings.DefaultOutputFolder) ? null : outputFolder;
     }
 
     private void SaveSettings()
@@ -262,17 +252,115 @@ public partial class MainWindow : Window
         SettingsStore.Save(_settings);
     }
 
-    private void ThemeBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+
+    private static bool PathsEqual(string? a, string? b) =>
+        !string.IsNullOrWhiteSpace(a) && !string.IsNullOrWhiteSpace(b)
+        && string.Equals(a.Trim().TrimEnd('\\', '/'), b.Trim().TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase);
+
+    private void UpdateOutputFolderPlaceholder()
     {
-        if (_loading || ThemeBox.SelectedIndex < 0)
+        OutputFolderBox.PlaceholderText = _settings.DefaultOutputFolder is { } d
+            ? $"Default: {d}"
+            : @"Default: <season folder>\MUXED";
+    }
+
+    private bool _settingsOpen;
+
+    private async void Settings_Click(object sender, RoutedEventArgs e) => await ShowSettingsAsync(SettingsTab.General);
+
+    private async Task ShowSettingsAsync(SettingsTab tab)
+    {
+        if (_settingsOpen)
         {
             return;
         }
 
-        Rules.Theme = (ThemePreference)ThemeBox.SelectedIndex;
-        ApplyTheme(Rules.Theme);
-        SyncTitleBar();
-        SettingsStore.Save(_settings);
+        _settingsOpen = true;
+        try
+        {
+            var previousTheme = Rules.Theme;
+            var previousDefaultOutput = _settings.DefaultOutputFolder;
+            var dialog = new SettingsDialog(
+                RootGrid.XamlRoot,
+                WindowNative.GetWindowHandle(this),
+                _settings,
+                tab,
+                theme =>
+                {
+                    ApplyTheme(theme);
+                    SyncTitleBar();
+                },
+                () => RootGrid.ActualTheme);
+            var saved = await dialog.ShowAsync();
+            if (!saved)
+            {
+                // Theme is previewed live; Cancel puts back the saved theme.
+                ApplyTheme(previousTheme);
+                SyncTitleBar();
+                return;
+            }
+
+            var mainOutput = OutputFolderBox.Text.Trim().Trim('"');
+            var followedDefault = mainOutput.Length == 0 || PathsEqual(mainOutput, previousDefaultOutput);
+            dialog.Draft.ApplyTo(_settings);
+            if (followedDefault)
+            {
+                _loading = true;
+                OutputFolderBox.Text = _settings.DefaultOutputFolder ?? string.Empty;
+                _loading = false;
+            }
+
+            UpdateOutputFolderPlaceholder();
+            ApplyTheme(Rules.Theme);
+            SyncTitleBar();
+            ReadSettingsFromUi();
+            SettingsStore.Save(_settings);
+
+            if (_scan is not null)
+            {
+                MuxButton.IsEnabled = _episodes.Any(i => i.Probe is not null)
+                    && !_busy
+                    && MkvMergeLocator.Resolve(_settings.MkvMergePathOverride).Found;
+            }
+
+            ReplanAll();
+        }
+        finally
+        {
+            _settingsOpen = false;
+        }
+    }
+
+    private async Task PromptMkvMergeMissingAsync()
+    {
+        var dialog = new ContentDialog
+        {
+            Title = "mkvmerge.exe not found",
+            Content = new TextBlock
+            {
+                Text = "BatchMuxer needs MKVToolNix (mkvmerge.exe) to read and mux files. Open Settings → Dependencies to install it or choose its location.",
+                TextWrapping = TextWrapping.Wrap,
+            },
+            PrimaryButtonText = "Open Settings",
+            CloseButtonText = "Close",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = RootGrid.XamlRoot,
+            RequestedTheme = RootGrid.ActualTheme,
+        };
+        ContentDialogResult result;
+        try
+        {
+            result = await dialog.ShowAsync();
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            return;
+        }
+
+        if (result == ContentDialogResult.Primary)
+        {
+            await ShowSettingsAsync(SettingsTab.Dependencies);
+        }
     }
 
     private void ApplyTheme(ThemePreference theme)
@@ -343,10 +431,16 @@ public partial class MainWindow : Window
         try
         {
             _imdbCts?.Cancel();
+            // A newly loaded season starts from the default output folder; a per-season override does not carry over.
+            _loading = true;
+            OutputFolderBox.Text = _settings.DefaultOutputFolder ?? string.Empty;
+            Rules.Naming.OutputRootOverride = null;
+            _loading = false;
             _scan = await Task.Run(() => ReleaseInfoWriter.Scan(path));
             loaded = true;
-            var runner = new MkvMergeRunner(Rules.MkvMergePath);
-            var mkvmerge = runner.Locate();
+            var mkvLocation = MkvMergeLocator.Resolve(_settings.MkvMergePathOverride);
+            var mkvmerge = mkvLocation.Path;
+            var runner = new MkvMergeRunner(mkvmerge);
 
             var scanIssues = new List<MuxIssue>();
             foreach (var source in _scan.Episodes)
@@ -395,7 +489,7 @@ public partial class MainWindow : Window
 
             if (mkvmerge is null)
             {
-                FolderText.Text = $"{path}  (mkvmerge.exe not found; install MKVToolNix to read tracks)";
+                FolderText.Text = $"{path}  (mkvmerge.exe not found; see Settings → Dependencies)";
             }
 
             AutoFillQualityTag(_scan);
@@ -412,6 +506,11 @@ public partial class MainWindow : Window
             Progress.IsIndeterminate = false;
             Progress.Visibility = Visibility.Collapsed;
             _busy = false;
+        }
+
+        if (loaded && _scan is not null && !MkvMergeLocator.Resolve(_settings.MkvMergePathOverride).Found)
+        {
+            await PromptMkvMergeMissingAsync();
         }
 
         if (loaded && _scan is not null)
@@ -556,7 +655,8 @@ public partial class MainWindow : Window
 
     private void ClearOutputFolder_Click(object sender, RoutedEventArgs e)
     {
-        OutputFolderBox.Text = string.Empty;
+        // Back to the default output folder from Settings, or <season folder>\MUXED when none is set.
+        OutputFolderBox.Text = _settings.DefaultOutputFolder ?? string.Empty;
     }
 
     private void EpisodeList_SelectionChanged(object sender, SelectionChangedEventArgs e) => ShowSelected();
@@ -654,6 +754,12 @@ public partial class MainWindow : Window
         }
 
         ReadSettingsFromUi();
+        if (!MkvMergeLocator.Resolve(_settings.MkvMergePathOverride).Found)
+        {
+            await PromptMkvMergeMissingAsync();
+            return;
+        }
+
         if (string.IsNullOrWhiteSpace(Rules.Naming.ShowName))
         {
             await ShowMessageAsync("MUX Files", "Enter the show name first.");
@@ -694,7 +800,7 @@ public partial class MainWindow : Window
             .Select(i => i.FilePath)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var progress = new Progress<MuxProgress>(ApplyMuxProgress);
-        var muxer = new SeasonMuxer(new MkvMergeRunner(Rules.MkvMergePath));
+        var muxer = new SeasonMuxer(new MkvMergeRunner(_settings.MkvMergePathOverride));
 
         SeasonMuxResult result;
         try

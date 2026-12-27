@@ -1,0 +1,498 @@
+
+using BatchMuxer.Core;
+using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Media;
+using Windows.Storage.Pickers;
+using WinRT.Interop;
+
+namespace BatchMuxer.App;
+
+public enum SettingsTab
+{
+    General,
+    Rules,
+    Dependencies,
+}
+
+/// <summary>What the Settings dialog edits. A copy is edited so Cancel leaves the saved settings untouched.</summary>
+public sealed class SettingsDraft
+{
+    public required MuxRuleConfig Rules { get; init; }
+    public string? DefaultOutputFolder { get; set; }
+    public bool CheckForUpdatesAtLaunch { get; set; }
+    public string? MkvMergePathOverride { get; set; }
+
+    public static SettingsDraft From(AppSettings settings) => new()
+    {
+        Rules = CloneRules(settings.Rules),
+        DefaultOutputFolder = settings.DefaultOutputFolder,
+        CheckForUpdatesAtLaunch = settings.CheckForUpdatesAtLaunch,
+        MkvMergePathOverride = settings.MkvMergePathOverride,
+    };
+
+    public void ApplyTo(AppSettings settings)
+    {
+        var target = settings.Rules;
+        var src = Rules;
+        target.Theme = src.Theme;
+        target.VideoDefaultLanguage = src.VideoDefaultLanguage;
+        target.DropNonEnglishSubtitles = src.DropNonEnglishSubtitles;
+        target.PreferredLanguages = src.PreferredLanguages;
+        target.DropCommentaryTracks = src.DropCommentaryTracks;
+        target.DropAllAttachments = src.DropAllAttachments;
+        target.PreferSrtOverPgs = src.PreferSrtOverPgs;
+        target.ForcedSubtitleRegex = src.ForcedSubtitleRegex;
+        target.SdhSubtitleRegex = src.SdhSubtitleRegex;
+        target.OriginalLanguageMode = src.OriginalLanguageMode;
+        target.ManualOriginalLanguage = src.ManualOriginalLanguage;
+        target.IncludeChapters = src.IncludeChapters;
+        target.StripGlobalTags = src.StripGlobalTags;
+        target.ClearContainerTitle = src.ClearContainerTitle;
+        target.StandardSubtitleName = src.StandardSubtitleName;
+        target.SdhSubtitleName = src.SdhSubtitleName;
+        target.SetSdhHearingImpairedFlag = src.SetSdhHearingImpairedFlag;
+        settings.DefaultOutputFolder = DefaultOutputFolder;
+        settings.CheckForUpdatesAtLaunch = CheckForUpdatesAtLaunch;
+        settings.MkvMergePathOverride = MkvMergePathOverride;
+        settings.Rules.MkvMergePath = MkvMergePathOverride;
+    }
+
+    private static MuxRuleConfig CloneRules(MuxRuleConfig r) => new()
+    {
+        Theme = r.Theme,
+        VideoDefaultLanguage = r.VideoDefaultLanguage,
+        DropNonEnglishSubtitles = r.DropNonEnglishSubtitles,
+        PreferredLanguages = r.PreferredLanguages,
+        DropCommentaryTracks = r.DropCommentaryTracks,
+        DropAllAttachments = r.DropAllAttachments,
+        PreferSrtOverPgs = r.PreferSrtOverPgs,
+        ForcedSubtitleRegex = r.ForcedSubtitleRegex,
+        SdhSubtitleRegex = r.SdhSubtitleRegex,
+        CommentaryNameRegex = r.CommentaryNameRegex,
+        OriginalLanguageMode = r.OriginalLanguageMode,
+        ManualOriginalLanguage = r.ManualOriginalLanguage,
+        IncludeChapters = r.IncludeChapters,
+        StripGlobalTags = r.StripGlobalTags,
+        ClearContainerTitle = r.ClearContainerTitle,
+        StandardSubtitleName = r.StandardSubtitleName,
+        SdhSubtitleName = r.SdhSubtitleName,
+        SetSdhHearingImpairedFlag = r.SetSdhHearingImpairedFlag,
+        MkvMergePath = r.MkvMergePath,
+    };
+}
+
+/// <summary>Tabbed Settings dialog: General, Rules, Dependencies.</summary>
+public sealed class SettingsDialog
+{
+    private readonly IntPtr _owner;
+    private readonly SettingsDraft _draft;
+    private readonly Action<ThemePreference> _applyTheme;
+    private readonly Func<ElementTheme> _currentTheme;
+    private readonly ContentDialog _dialog;
+    private readonly TabView _tabs = new() { IsAddTabButtonVisible = false, TabWidthMode = TabViewWidthMode.SizeToContent };
+
+    // General
+    private readonly ComboBox _theme = new() { Header = "Theme", MinWidth = 160, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly TextBox _defaultOutput = new() { Header = "Default output folder", PlaceholderText = @"Default: <season folder>\MUXED" };
+    private readonly CheckBox _updates = new() { Content = "Check for updates at launch" };
+
+    // Rules
+    private readonly TextBox _preferred = new() { Header = "Preferred language(s) for subtitles", PlaceholderText = "eng" };
+    private readonly CheckBox _dropLanguages = new() { Content = "Drop non-preferred languages" };
+    private readonly TextBox _videoLanguage = new() { Header = "Default video language when input is und/zxx", PlaceholderText = "eng" };
+    private readonly ComboBox _originalMode = new() { Header = "Original language (flag_original)", HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly TextBox _manualLanguage = new() { Header = "Manual language", PlaceholderText = "eng" };
+    private readonly CheckBox _dropCommentary = new() { Content = "Drop commentary audio and subtitle tracks" };
+    private readonly CheckBox _dropAttachments = new() { Content = "Drop all attachments" };
+    private readonly CheckBox _chapters = new() { Content = "Include chapters" };
+    private readonly CheckBox _stripTags = new() { Content = "Strip global tags" };
+    private readonly CheckBox _clearTitle = new() { Content = "Clear container title" };
+    private readonly CheckBox _preferSrt = new() { Content = "Prefer SRT over HDMV PGS when both are present" };
+    private readonly TextBox _standardName = new() { Header = "Standard subtitle track name", PlaceholderText = "Blank: no track name" };
+    private readonly TextBox _sdhName = new() { Header = "SDH subtitle track name", PlaceholderText = "SDH" };
+    private readonly CheckBox _sdhFlag = new() { Content = "Set hearing-impaired flag on SDH subtitles" };
+    private readonly TextBox _forcedRegex = new() { Header = "Forced / Signs regex" };
+    private readonly TextBox _sdhRegex = new() { Header = "SDH / CC regex" };
+    private readonly TextBlock _rulesError = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+
+    // Dependencies
+    private readonly TextBlock _depStatus = new() { TextWrapping = TextWrapping.Wrap, FontWeight = Microsoft.UI.Text.FontWeights.SemiBold };
+    private readonly TextBlock _depDetail = new() { TextWrapping = TextWrapping.Wrap, Opacity = 0.85 };
+    private readonly TextBox _depPath = new() { Header = "mkvmerge.exe path", IsReadOnly = true };
+    private int _depRefresh;
+
+    public SettingsDialog(XamlRoot root, IntPtr owner, AppSettings settings, SettingsTab tab, Action<ThemePreference> applyTheme, Func<ElementTheme> currentTheme)
+    {
+        _owner = owner;
+        _draft = SettingsDraft.From(settings);
+        _applyTheme = applyTheme;
+        _currentTheme = currentTheme;
+
+        _tabs.TabItems.Add(MakeTab("General", BuildGeneral()));
+        _tabs.TabItems.Add(MakeTab("Rules", BuildRules()));
+        _tabs.TabItems.Add(MakeTab("Dependencies", BuildDependencies()));
+        _tabs.SelectedIndex = (int)tab;
+
+        _dialog = new ContentDialog
+        {
+            Title = "Settings",
+            Content = _tabs,
+            PrimaryButtonText = "Save",
+            CloseButtonText = "Cancel",
+            DefaultButton = ContentDialogButton.Primary,
+            XamlRoot = root,
+            RequestedTheme = currentTheme(),
+        };
+        _dialog.Resources["ContentDialogMaxWidth"] = 760.0;
+        _dialog.Resources["ContentDialogMinWidth"] = 560.0;
+        _dialog.PrimaryButtonClick += OnSaveClick;
+
+        LoadDraftIntoControls();
+    }
+
+    public SettingsDraft Draft => _draft;
+
+    /// <summary>Shows the dialog. True when the user clicked Save.</summary>
+    public async Task<bool> ShowAsync()
+    {
+        var result = await _dialog.ShowAsync();
+        return result == ContentDialogResult.Primary;
+    }
+
+    private static TabViewItem MakeTab(string header, UIElement content) => new()
+    {
+        Header = header,
+        IsClosable = false,
+        Content = new ScrollViewer
+        {
+            Content = content,
+            MaxHeight = 520,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Padding = new Thickness(4, 12, 12, 4),
+        },
+    };
+
+    private static TextBlock SectionHeader(string text) => new()
+    {
+        Text = text,
+        Style = (Style)Application.Current.Resources["BodyStrongTextBlockStyle"],
+        Margin = new Thickness(0, 4, 0, 0),
+    };
+
+    private static Border Card(params UIElement[] children)
+    {
+        var panel = new StackPanel { Spacing = 8 };
+        foreach (var child in children)
+        {
+            panel.Children.Add(child);
+        }
+
+        return new Border
+        {
+            Child = panel,
+            Padding = new Thickness(12),
+            CornerRadius = new CornerRadius(6),
+            BorderThickness = new Thickness(1),
+            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
+        };
+    }
+
+    private UIElement BuildGeneral()
+    {
+        foreach (var name in new[] { "System", "Light", "Dark" })
+        {
+            _theme.Items.Add(new ComboBoxItem { Content = name });
+        }
+
+        _theme.SelectionChanged += (_, _) =>
+        {
+            if (_theme.SelectedIndex < 0)
+            {
+                return;
+            }
+
+            var theme = (ThemePreference)_theme.SelectedIndex;
+            _applyTheme(theme);
+            _dialog.RequestedTheme = _currentTheme();
+        };
+
+        var browse = new Button { Content = "Browse" };
+        browse.Click += async (_, _) =>
+        {
+            var folder = await PickFolderAsync();
+            if (folder is not null)
+            {
+                _defaultOutput.Text = folder;
+            }
+        };
+        var clear = new Button { Content = "Clear" };
+        ToolTipService.SetToolTip(clear, @"Use the default: <season folder>\MUXED");
+        clear.Click += (_, _) => _defaultOutput.Text = string.Empty;
+
+        var row = new Grid { ColumnSpacing = 8 };
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(browse, 1);
+        Grid.SetColumn(clear, 2);
+        browse.VerticalAlignment = VerticalAlignment.Bottom;
+        clear.VerticalAlignment = VerticalAlignment.Bottom;
+        row.Children.Add(_defaultOutput);
+        row.Children.Add(browse);
+        row.Children.Add(clear);
+
+        var panel = new StackPanel { Spacing = 12 };
+        panel.Children.Add(Card(_theme));
+        panel.Children.Add(Card(row, new TextBlock
+        {
+            Text = @"New season loads use this folder unless you set a different output folder on the main page.",
+            TextWrapping = TextWrapping.Wrap,
+            Opacity = 0.8,
+        }));
+        panel.Children.Add(Card(_updates));
+        return panel;
+    }
+
+    private UIElement BuildRules()
+    {
+        foreach (var name in new[] { "Off", "Auto (1st audio track)", "Manual" })
+        {
+            _originalMode.Items.Add(new ComboBoxItem { Content = name });
+        }
+
+        _originalMode.SelectionChanged += (_, _) =>
+            _manualLanguage.IsEnabled = _originalMode.SelectedIndex == (int)OriginalLanguageMode.Manual;
+
+        var originalRow = new Grid { ColumnSpacing = 8 };
+        originalRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2, GridUnitType.Star) });
+        originalRow.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(_manualLanguage, 1);
+        originalRow.Children.Add(_originalMode);
+        originalRow.Children.Add(_manualLanguage);
+
+        _preferred.PlaceholderText = "eng (comma-separated for more, or all)";
+
+        var reset = new Button { Content = "Reset to defaults" };
+        ToolTipService.SetToolTip(reset, "Restore BatchMuxer's factory track rules");
+        reset.Click += (_, _) =>
+        {
+            _draft.Rules.ResetRulesToDefaults();
+            LoadRulesIntoControls();
+            _rulesError.Visibility = Visibility.Collapsed;
+        };
+
+        _rulesError.Foreground = (Brush)Application.Current.Resources["SystemFillColorCriticalBrush"];
+
+        var panel = new StackPanel { Spacing = 12 };
+        panel.Children.Add(Card(
+            SectionHeader("Languages & video"),
+            _preferred,
+            _dropLanguages,
+            _videoLanguage,
+            originalRow));
+        panel.Children.Add(Card(
+            SectionHeader("Track filtering & preferences"),
+            _dropCommentary,
+            _dropAttachments,
+            _chapters,
+            _stripTags,
+            _clearTitle,
+            _preferSrt,
+            new TextBlock
+            {
+                Text = "Global tags and attachments are always stripped by BatchMuxer's defaults.",
+                TextWrapping = TextWrapping.Wrap,
+                Opacity = 0.8,
+            }));
+        panel.Children.Add(Card(
+            SectionHeader("Subtitle naming & auto-flag regexes"),
+            _standardName,
+            _sdhName,
+            _sdhFlag,
+            _forcedRegex,
+            _sdhRegex,
+            new TextBlock
+            {
+                Text = "Subtitle order is always Forced, then standard, then SDH. The regexes pick which subtitle is Forced or SDH.",
+                TextWrapping = TextWrapping.Wrap,
+                Opacity = 0.8,
+            },
+            _rulesError));
+        panel.Children.Add(reset);
+        return panel;
+    }
+
+    private UIElement BuildDependencies()
+    {
+        var browse = new Button { Content = "Browse…" };
+        browse.Click += async (_, _) =>
+        {
+            var file = await PickMkvMergeAsync();
+            if (file is not null)
+            {
+                _draft.MkvMergePathOverride = file;
+                await RefreshDependencyAsync();
+            }
+        };
+        var reset = new Button { Content = "Reset to auto-detect" };
+        reset.Click += async (_, _) =>
+        {
+            _draft.MkvMergePathOverride = null;
+            await RefreshDependencyAsync();
+        };
+
+        var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        buttons.Children.Add(browse);
+        buttons.Children.Add(reset);
+
+        var link = new HyperlinkButton
+        {
+            Content = "Download MKVToolNix",
+            NavigateUri = new Uri("https://mkvtoolnix.download/"),
+            Padding = new Thickness(0, 4, 0, 4),
+        };
+
+        var panel = new StackPanel { Spacing = 12 };
+        panel.Children.Add(Card(
+            SectionHeader("MKVToolNix (mkvmerge.exe)"),
+            _depStatus,
+            _depDetail,
+            _depPath,
+            buttons,
+            link));
+        _ = RefreshDependencyAsync();
+        return panel;
+    }
+
+    private async Task RefreshDependencyAsync()
+    {
+        var token = ++_depRefresh;
+        var over = _draft.MkvMergePathOverride;
+        var location = await Task.Run(() => MkvMergeLocator.Resolve(over));
+        var version = location.Path is null ? null : await MkvMergeLocator.ReadVersionAsync(location.Path);
+        if (token != _depRefresh)
+        {
+            return;
+        }
+
+        _depPath.Text = location.Path ?? string.Empty;
+        if (location.Found)
+        {
+            _depStatus.Text = $"Found — {location.SourceText}";
+            _depStatus.ClearValue(TextBlock.ForegroundProperty);
+            _depDetail.Text = version ?? "Version could not be read.";
+        }
+        else
+        {
+            _depStatus.Text = "Not found";
+            _depStatus.Foreground = (Brush)Application.Current.Resources["SystemFillColorCriticalBrush"];
+            _depDetail.Text = "Install MKVToolNix, or use Browse… to point BatchMuxer at mkvmerge.exe.";
+        }
+
+        if (location.MissingOverride is { } missing)
+        {
+            _depDetail.Text += $"\nThe manual override is missing: {missing}"
+                + (location.Found ? " — using auto-detect instead." : ".");
+        }
+    }
+
+    private void LoadDraftIntoControls()
+    {
+        _theme.SelectedIndex = (int)_draft.Rules.Theme;
+        _defaultOutput.Text = _draft.DefaultOutputFolder ?? string.Empty;
+        _updates.IsChecked = _draft.CheckForUpdatesAtLaunch;
+        LoadRulesIntoControls();
+    }
+
+    private void LoadRulesIntoControls()
+    {
+        var r = _draft.Rules;
+        _preferred.Text = r.PreferredLanguages;
+        _dropLanguages.IsChecked = r.DropNonEnglishSubtitles;
+        _videoLanguage.Text = r.VideoDefaultLanguage;
+        _originalMode.SelectedIndex = (int)r.OriginalLanguageMode;
+        _manualLanguage.Text = r.ManualOriginalLanguage;
+        _manualLanguage.IsEnabled = r.OriginalLanguageMode == OriginalLanguageMode.Manual;
+        _dropCommentary.IsChecked = r.DropCommentaryTracks;
+        _dropAttachments.IsChecked = r.DropAllAttachments;
+        _chapters.IsChecked = r.IncludeChapters;
+        _stripTags.IsChecked = r.StripGlobalTags;
+        _clearTitle.IsChecked = r.ClearContainerTitle;
+        _preferSrt.IsChecked = r.PreferSrtOverPgs;
+        _standardName.Text = r.StandardSubtitleName;
+        _sdhName.Text = r.SdhSubtitleName;
+        _sdhFlag.IsChecked = r.SetSdhHearingImpairedFlag;
+        _forcedRegex.Text = r.ForcedSubtitleRegex;
+        _sdhRegex.Text = r.SdhSubtitleRegex;
+    }
+
+    private void ReadControlsIntoDraft()
+    {
+        var r = _draft.Rules;
+        if (_theme.SelectedIndex >= 0)
+        {
+            r.Theme = (ThemePreference)_theme.SelectedIndex;
+        }
+
+        var output = _defaultOutput.Text.Trim().Trim('"');
+        _draft.DefaultOutputFolder = output.Length == 0 ? null : output;
+        _draft.CheckForUpdatesAtLaunch = _updates.IsChecked == true;
+
+        var preferred = _preferred.Text.Trim();
+        r.PreferredLanguages = preferred.Length == 0 ? "eng" : preferred;
+        r.DropNonEnglishSubtitles = _dropLanguages.IsChecked == true;
+        var video = _videoLanguage.Text.Trim();
+        r.VideoDefaultLanguage = video.Length == 0 ? "eng" : video;
+        if (_originalMode.SelectedIndex >= 0)
+        {
+            r.OriginalLanguageMode = (OriginalLanguageMode)_originalMode.SelectedIndex;
+        }
+
+        r.ManualOriginalLanguage = _manualLanguage.Text.Trim();
+        r.DropCommentaryTracks = _dropCommentary.IsChecked == true;
+        r.DropAllAttachments = _dropAttachments.IsChecked == true;
+        r.IncludeChapters = _chapters.IsChecked == true;
+        r.StripGlobalTags = _stripTags.IsChecked == true;
+        r.ClearContainerTitle = _clearTitle.IsChecked == true;
+        r.PreferSrtOverPgs = _preferSrt.IsChecked == true;
+        r.StandardSubtitleName = _standardName.Text.Trim();
+        r.SdhSubtitleName = _sdhName.Text.Trim();
+        r.SetSdhHearingImpairedFlag = _sdhFlag.IsChecked == true;
+        r.ForcedSubtitleRegex = _forcedRegex.Text.Trim();
+        r.SdhSubtitleRegex = _sdhRegex.Text.Trim();
+    }
+
+    private void OnSaveClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
+    {
+        ReadControlsIntoDraft();
+        var error = _draft.Rules.ValidateRegexes();
+        if (error is not null)
+        {
+            args.Cancel = true;
+            _rulesError.Text = error;
+            _rulesError.Visibility = Visibility.Visible;
+            _tabs.SelectedIndex = (int)SettingsTab.Rules;
+        }
+    }
+
+    private async Task<string?> PickFolderAsync()
+    {
+        var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.ComputerFolder };
+        picker.FileTypeFilter.Add("*");
+        InitializeWithWindow.Initialize(picker, _owner);
+        var folder = await picker.PickSingleFolderAsync();
+        return folder?.Path;
+    }
+
+    private async Task<string?> PickMkvMergeAsync()
+    {
+        var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.ComputerFolder };
+        picker.FileTypeFilter.Add(".exe");
+        InitializeWithWindow.Initialize(picker, _owner);
+        var file = await picker.PickSingleFileAsync();
+        return file?.Path;
+    }
+}

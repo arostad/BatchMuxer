@@ -103,7 +103,7 @@ public class PlannerTests
         Assert.Equal(34, plan.Before.Count(t => t.Status == TrackStatus.Dropped));
         Assert.Equal("PGS, SRT available", plan.Before.Single(t => t.SourceId == 2).DropReason);
         Assert.Equal("PGS, SRT available", plan.Before.Single(t => t.SourceId == 4).DropReason);
-        Assert.Equal("non-English", plan.Before.Single(t => t.SourceId == 6).DropReason);
+        Assert.Equal("non-preferred language", plan.Before.Single(t => t.SourceId == 6).DropReason);
         Assert.Equal(TrackStatus.Kept, plan.Before.Single(t => t.SourceId == 3).Status);
     }
 

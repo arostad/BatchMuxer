@@ -120,8 +120,10 @@ public static class TrackPlanner
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(config);
 
-        var forced = new Regex(config.ForcedSubtitleRegex, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout);
-        var sdh = new Regex(config.SdhSubtitleRegex, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout);
+        // A hand-edited settings file can hold an invalid regex; fall back to the factory pattern instead of crashing.
+        var defaults = MuxRuleConfig.CreateDefault();
+        var forced = CompileOrDefault(config.ForcedSubtitleRegex, defaults.ForcedSubtitleRegex);
+        var sdh = CompileOrDefault(config.SdhSubtitleRegex, defaults.SdhSubtitleRegex);
         var commentary = new Regex(config.CommentaryNameRegex, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout);
 
         var decisions = new Dictionary<int, Decision>();
@@ -155,9 +157,9 @@ public static class TrackPlanner
                     continue;
                 }
 
-                if (config.DropNonEnglishSubtitles && rule is null && !LanguageCodes.IsEnglish(track.Properties.Language, track.Properties.LanguageIetf))
+                if (config.DropNonEnglishSubtitles && rule is null && !config.IsPreferredLanguage(track.Properties.Language, track.Properties.LanguageIetf))
                 {
-                    decisions[track.Id] = Decision.Drop("non-English");
+                    decisions[track.Id] = Decision.Drop("non-preferred language");
                     continue;
                 }
 
@@ -229,12 +231,15 @@ public static class TrackPlanner
                         forcedFlag = true;
                         break;
                     case SubtitleCategory.Standard:
-                        name = null;
+                        name = string.IsNullOrWhiteSpace(config.StandardSubtitleName) ? null : config.StandardSubtitleName.Trim();
                         forcedFlag = false;
                         break;
                     case SubtitleCategory.Sdh:
-                        name = "SDH";
-                        hi = true;
+                        name = string.IsNullOrWhiteSpace(config.SdhSubtitleName) ? null : config.SdhSubtitleName.Trim();
+                        if (config.SetSdhHearingImpairedFlag)
+                        {
+                            hi = true;
+                        }
                         forcedFlag = false;
                         break;
                     case SubtitleCategory.Custom:
@@ -342,9 +347,11 @@ public static class TrackPlanner
             args.Add(string.Empty);
         }
 
-        // Global tags are never included.
-        args.Add("--no-global-tags");
-        args.Add("--no-track-tags");
+        if (config.StripGlobalTags)
+        {
+            args.Add("--no-global-tags");
+            args.Add("--no-track-tags");
+        }
 
         if (config.DropAllAttachments)
         {
@@ -420,6 +427,23 @@ public static class TrackPlanner
         var ids = kept.Select(t => t.Id.ToString(CultureInfo.InvariantCulture)).ToList();
         args.Add(option);
         args.Add(ids.Count == 0 ? "!" : string.Join(",", ids));
+    }
+
+    private static Regex CompileOrDefault(string? pattern, string fallback)
+    {
+        const RegexOptions options = RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+        if (!string.IsNullOrWhiteSpace(pattern))
+        {
+            try
+            {
+                return new Regex(pattern, options, RegexTimeout);
+            }
+            catch (ArgumentException)
+            {
+            }
+        }
+
+        return new Regex(fallback, options, RegexTimeout);
     }
 
     private static bool IsCommentary(MkvTrack track, Regex commentary) =>

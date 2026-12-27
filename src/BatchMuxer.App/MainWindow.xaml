@@ -44,24 +44,17 @@
             </Grid.ColumnDefinitions>
             <Button Grid.Column="0" Content="Pick Season Folder" Click="PickFolder_Click" />
             <TextBlock Grid.Column="1" x:Name="FolderText" Text="Drop a season folder here" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Opacity="0.8" />
-            <ComboBox Grid.Column="2" x:Name="ThemeBox" Header="Theme" SelectionChanged="ThemeBox_SelectionChanged" MinWidth="110">
-                <ComboBoxItem Content="System" />
-                <ComboBoxItem Content="Light" />
-                <ComboBoxItem Content="Dark" />
-            </ComboBox>
+            <Button Grid.Column="2" x:Name="SettingsButton" Content="Settings" Click="Settings_Click" VerticalAlignment="Bottom" />
             <Button Grid.Column="3" Content="About" Click="About_Click" VerticalAlignment="Bottom" />
             <Button Grid.Column="4" x:Name="MuxButton" Content="MUX Files" ToolTipService.ToolTip="Mux the loaded files into the MUXED folder" Click="MuxSeason_Click" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Bottom" IsEnabled="False" />
         </Grid>
 
-        <!-- Output and global settings -->
+        <!-- Season naming -->
         <Grid Grid.Row="2" ColumnSpacing="8" RowSpacing="4">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="2*" />
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="2*" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBox Grid.Column="0" x:Name="ShowBox" Header="Show" PlaceholderText="Auto-detected from folder" TextChanged="Settings_Changed" />
             <Grid Grid.Column="1" ColumnSpacing="4">
@@ -84,13 +77,6 @@
                 </Button>
             </Grid>
             <TextBox Grid.Column="2" x:Name="TagBox" Header="Quality tag" PlaceholderText="Optional (e.g. 4k, 1080p)" TextChanged="TagBox_TextChanged" />
-            <ComboBox Grid.Column="3" x:Name="OriginalBox" Header="Original language" HorizontalAlignment="Stretch" SelectionChanged="Settings_Changed">
-                <ComboBoxItem Content="Off" />
-                <ComboBoxItem Content="Auto (1st audio track)" />
-                <ComboBoxItem Content="Manual" />
-            </ComboBox>
-            <TextBox Grid.Column="4" x:Name="ManualLangBox" Header="Language" PlaceholderText="eng" TextChanged="Settings_Changed" />
-            <CheckBox Grid.Column="5" x:Name="ChaptersBox" Content="Include chapters" VerticalAlignment="Bottom" Checked="Settings_Changed" Unchecked="Settings_Changed" />
         </Grid>
 
         <!-- Optional output folder (default: <season folder>\MUXED) -->

@@ -13,51 +13,11 @@ public sealed class MkvMergeRunner
         _customPath = customPath;
     }
 
-    /// <summary>Custom path, then PATH, then the default MKVToolNix install folders. Null if not found.</summary>
-    public string? Locate()
-    {
-        if (!string.IsNullOrWhiteSpace(_customPath) && File.Exists(_customPath))
-        {
-            return _customPath;
-        }
+    /// <summary>Manual override (if it exists), then auto-detection. Null if not found.</summary>
+    public string? Locate() => MkvMergeLocator.Resolve(_customPath).Path;
 
-        var pathVar = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
-        foreach (var dir in pathVar.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
-        {
-            try
-            {
-                var candidate = Path.Combine(dir.Trim('"'), "mkvmerge.exe");
-                if (File.Exists(candidate))
-                {
-                    return candidate;
-                }
-            }
-            catch (ArgumentException)
-            {
-                // Invalid PATH entry.
-            }
-        }
-
-        foreach (var folder in new[]
-                 {
-                     Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-                     Environment.GetFolderPath(Environment.SpecialFolder.ProgramFilesX86),
-                 })
-        {
-            if (string.IsNullOrEmpty(folder))
-            {
-                continue;
-            }
-
-            var candidate = Path.Combine(folder, "MKVToolNix", "mkvmerge.exe");
-            if (File.Exists(candidate))
-            {
-                return candidate;
-            }
-        }
-
-        return null;
-    }
+    /// <summary>Full resolution result, including a missing manual override.</summary>
+    public MkvMergeLocation LocateDetailed() => MkvMergeLocator.Resolve(_customPath);
 
     public async Task<MkvIdentification> ProbeAsync(string file, CancellationToken cancellationToken = default)
         => (await ProbeDetailedAsync(file, file, cancellationToken).ConfigureAwait(false)).Identification

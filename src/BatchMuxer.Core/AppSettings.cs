@@ -1,0 +1,65 @@
+namespace BatchMuxer.Core;
+
+/// <summary>Persisted app settings in %LOCALAPPDATA%\BatchMuxer\settings.json.</summary>
+public sealed class AppSettings
+{
+    /// <summary>Schema written by this version. Older files (missing or 0) get the one-time scaffold-default cleanup.</summary>
+    public const int CurrentSchema = 1;
+
+    public int Schema { get; set; }
+
+    public MuxRuleConfig Rules { get; set; } = MuxRuleConfig.CreateDefault();
+
+    /// <summary>Optional default base output folder for newly loaded seasons. Null/empty: &lt;season folder&gt;\MUXED.</summary>
+    public string? DefaultOutputFolder { get; set; }
+
+    /// <summary>Check for updates when the app starts.</summary>
+    public bool CheckForUpdatesAtLaunch { get; set; } = true;
+
+    /// <summary>User-chosen mkvmerge.exe path. Null/empty: auto-detect.</summary>
+    public string? MkvMergePathOverride { get; set; }
+
+    /// <summary>
+    /// Settings saved by beta.1 contain the scaffold's "Notes About Nothing" custom rule even when the user never
+    /// added it. Remove it once; rules the user adds afterwards are kept.
+    /// </summary>
+    public void UpgradeFromOlderSchema()
+    {
+        if (Schema >= CurrentSchema)
+        {
+            return;
+        }
+
+        Rules.CustomRules.RemoveAll(r =>
+            !r.IsRegex && string.Equals(r.NamePattern.Trim(), "Notes About Nothing", StringComparison.OrdinalIgnoreCase));
+        Schema = CurrentSchema;
+    }
+
+    /// <summary>Older settings stored the mkvmerge path in Rules.MkvMergePath; move it to <see cref="MkvMergePathOverride"/>.</summary>
+    public void NormalizeAfterLoad()
+    {
+        Rules ??= MuxRuleConfig.CreateDefault();
+        if (string.IsNullOrWhiteSpace(MkvMergePathOverride) && !string.IsNullOrWhiteSpace(Rules.MkvMergePath))
+        {
+            MkvMergePathOverride = Rules.MkvMergePath.Trim();
+        }
+
+        MkvMergePathOverride = Clean(MkvMergePathOverride);
+        DefaultOutputFolder = Clean(DefaultOutputFolder);
+        Rules.MkvMergePath = MkvMergePathOverride;
+    }
+
+    /// <summary>Copies the effective mkvmerge override back into Rules so older builds still find it.</summary>
+    public void PrepareForSave()
+    {
+        MkvMergePathOverride = Clean(MkvMergePathOverride);
+        DefaultOutputFolder = Clean(DefaultOutputFolder);
+        Rules.MkvMergePath = MkvMergePathOverride;
+    }
+
+    private static string? Clean(string? value)
+    {
+        var trimmed = value?.Trim().Trim('"');
+        return string.IsNullOrEmpty(trimmed) ? null : trimmed;
+    }
+}
