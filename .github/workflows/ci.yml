@@ -36,7 +36,9 @@ jobs:
       - name: Publish portable single-file exe
         # Verified on MateBookX: the WinUI 3 single-file exe starts and renders identically to the folder publish
         # (it extracts its native/PRI files to %TEMP%\.net\BatchMuxer.App on launch).
-        run: dotnet publish src/BatchMuxer.App/BatchMuxer.App.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained true -p:PublishSingleFile=true -p:DebugType=none -o artifacts/portable
+        # Windows App SDK requires IncludeAllContentForSelfExtract=true for single-file (its SingleFile.targets errors
+        # otherwise); .NET SDK 11 reports that required setting as NETSDK1244, so only that warning is suppressed here.
+        run: dotnet publish src/BatchMuxer.App/BatchMuxer.App.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained true -p:PublishSingleFile=true -p:DebugType=none -p:NoWarn=NETSDK1244 -o artifacts/portable
 
       - name: Drop unused RestartAgent.exe
         shell: pwsh
