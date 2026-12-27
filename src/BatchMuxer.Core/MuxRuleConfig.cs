@@ -61,9 +61,13 @@ public sealed class OutputNamingConfig
     public string SeasonFolderName(int season) => $"Season {season:00}";
 
     /// <summary>"Seinfeld (1989) S03E01 - 4k.mkv", or "Seinfeld (1989) S03E17&amp;E18 - 4k.mkv" for a double episode.</summary>
-    public string EpisodeFileName(int season, int episode, int? episodeEnd = null)
+    public string EpisodeFileName(int season, int episode, int? episodeEnd = null) =>
+        EpisodeFileName(season, episode, episodeEnd, QualityTag);
+
+    /// <summary>Episode file name with an explicit quality tag for this episode (blank: no tag).</summary>
+    public string EpisodeFileName(int season, int episode, int? episodeEnd, string? qualityTag)
     {
-        var tag = string.IsNullOrWhiteSpace(QualityTag) ? string.Empty : $" - {QualityTag.Trim()}";
+        var tag = string.IsNullOrWhiteSpace(qualityTag) ? string.Empty : $" - {qualityTag.Trim()}";
         return $"{ShowFolderName} {EpisodeNumberParser.Token(season, episode, episodeEnd)}{tag}.mkv";
     }
 }

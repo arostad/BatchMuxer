@@ -162,44 +162,69 @@
                 </ListView>
             </Grid>
 
-            <Grid Grid.Column="1" RowSpacing="4">
+            <Grid Grid.Column="1" Grid.ColumnSpan="2" RowSpacing="4">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <Border Background="{ThemeResource BeforeHeaderBackgroundBrush}" BorderBrush="{ThemeResource BeforeAccentBrush}" BorderThickness="0,0,0,3" Padding="6,2">
-                    <TextBlock Text="Before" Style="{StaticResource SubtitleTextBlockStyle}" />
-                </Border>
-                <ListView Grid.Row="1" x:Name="BeforeList" BorderBrush="{ThemeResource BeforeAccentBrush}" BorderThickness="1">
-                    <ListView.ItemTemplate>
-                        <DataTemplate>
-                            <StackPanel>
-                                <TextBlock Text="{Binding Header}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                <TextBlock Text="{Binding Detail}" Opacity="0.8" TextWrapping="Wrap" />
-                            </StackPanel>
-                        </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
-            </Grid>
 
-            <Grid Grid.Column="2" RowSpacing="4">
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto" />
-                    <RowDefinition Height="*" />
-                </Grid.RowDefinitions>
-                <Border Background="{ThemeResource AfterHeaderBackgroundBrush}" BorderBrush="{ThemeResource AfterAccentBrush}" BorderThickness="0,0,0,3" Padding="6,2">
-                    <TextBlock Text="After" Style="{StaticResource SubtitleTextBlockStyle}" />
-                </Border>
-                <ListView Grid.Row="1" x:Name="AfterList" BorderBrush="{ThemeResource AfterAccentBrush}" BorderThickness="1">
-                    <ListView.ItemTemplate>
-                        <DataTemplate>
-                            <StackPanel>
-                                <TextBlock Text="{Binding Header}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                <TextBlock Text="{Binding Detail}" Opacity="0.8" TextWrapping="Wrap" />
-                            </StackPanel>
-                        </DataTemplate>
-                    </ListView.ItemTemplate>
-                </ListView>
+                <!-- Before (yellow) / After (red) headers; the After header also shows the output file and folder. -->
+                <Grid ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" MinWidth="0" />
+                        <ColumnDefinition Width="*" MinWidth="0" />
+                    </Grid.ColumnDefinitions>
+                    <Border Background="{ThemeResource BeforeHeaderBackgroundBrush}" BorderBrush="{ThemeResource BeforeAccentBrush}" BorderThickness="0,0,0,3" Padding="6,2">
+                        <TextBlock Text="Before" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
+                    </Border>
+                    <Border Grid.Column="1" Background="{ThemeResource AfterHeaderBackgroundBrush}" BorderBrush="{ThemeResource AfterAccentBrush}" BorderThickness="0,0,0,3" Padding="6,2">
+                        <StackPanel>
+                            <TextBlock Text="After" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="AfterOutputName" FontWeight="SemiBold" TextWrapping="Wrap" Visibility="Collapsed" />
+                            <TextBlock x:Name="AfterOutputFolder" Opacity="0.8" TextWrapping="Wrap" Visibility="Collapsed" />
+                        </StackPanel>
+                    </Border>
+                </Grid>
+
+                <!-- One list, one scroll viewer: each row holds the Before track and, directly across, the same track after muxing. -->
+                <Grid Grid.Row="1" ColumnSpacing="8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" MinWidth="0" />
+                        <ColumnDefinition Width="*" MinWidth="0" />
+                    </Grid.ColumnDefinitions>
+                    <Border BorderBrush="{ThemeResource BeforeAccentBrush}" BorderThickness="1" />
+                    <Border Grid.Column="1" BorderBrush="{ThemeResource AfterAccentBrush}" BorderThickness="1" />
+                    <ListView Grid.ColumnSpan="2" x:Name="CompareList" SelectionMode="None" IsItemClickEnabled="False" Margin="1"
+                              ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollMode="Disabled">
+                        <ListView.ItemContainerStyle>
+                            <Style TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="0" />
+                                <Setter Property="MinHeight" Value="0" />
+                                <Setter Property="IsHitTestVisible" Value="False" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" MinWidth="0" />
+                                        <ColumnDefinition Width="8" />
+                                        <ColumnDefinition Width="*" MinWidth="0" />
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Padding="10,4,6,5">
+                                        <TextBlock Text="{Binding BeforeHeader}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBlock Text="{Binding BeforeDetail}" Opacity="0.8" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                    <StackPanel Grid.Column="2" Padding="10,4,6,5" Opacity="{Binding AfterOpacity}">
+                                        <TextBlock Text="{Binding AfterHeader}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                        <TextBlock Text="{Binding AfterDetail}" Opacity="0.8" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Grid>
             </Grid>
         </Grid>
 

@@ -11,6 +11,9 @@ public sealed class SeasonMuxItem
 
     /// <summary>Probe error recorded when the folder was loaded, if any.</summary>
     public string? ProbeError { get; init; }
+
+    /// <summary>Quality tag for this episode's output name; null uses the naming config's tag.</summary>
+    public string? QualityTagOverride { get; init; }
 }
 
 public sealed class SeasonMuxResult
@@ -68,7 +71,7 @@ public sealed class SeasonMuxer
 
             var item = items[index];
             var fileIndex = index + 1;
-            var outputName = PlannedOutputName(droppedRoot, rules, item.Source);
+            var outputName = PlannedOutputName(droppedRoot, rules, item.Source, item.QualityTagOverride);
 
             void Report(double filePercent, MuxPhase phase = MuxPhase.Muxing) =>
                 progress?.Report(new MuxProgress(
@@ -104,7 +107,7 @@ public sealed class SeasonMuxer
                 continue;
             }
 
-            var output = ReleaseInfoWriter.EpisodeOutputPath(droppedRoot, rules.Naming, season, episode, item.Source.EpisodeEnd);
+            var output = ReleaseInfoWriter.EpisodeOutputPath(droppedRoot, rules.Naming, season, episode, item.Source.EpisodeEnd, item.QualityTagOverride);
             Directory.CreateDirectory(Path.GetDirectoryName(output)!);
             var plan = TrackPlanner.Plan(item.Probe, rules, item.Source.InputPath, output);
             var fileProgress = new InlineProgress(pct => Report(pct));
@@ -193,11 +196,11 @@ public sealed class SeasonMuxer
     }
 
     /// <summary>Output file name the After preview shows for this episode, or the release name when it cannot be planned.</summary>
-    public static string PlannedOutputName(string droppedRoot, MuxRuleConfig rules, EpisodeSource source)
+    public static string PlannedOutputName(string droppedRoot, MuxRuleConfig rules, EpisodeSource source, string? qualityTag = null)
     {
         if (source.Season is int s && source.Episode is int ep && !string.IsNullOrWhiteSpace(rules.Naming.ShowName))
         {
-            return Path.GetFileName(ReleaseInfoWriter.EpisodeOutputPath(droppedRoot, rules.Naming, s, ep, source.EpisodeEnd));
+            return Path.GetFileName(ReleaseInfoWriter.EpisodeOutputPath(droppedRoot, rules.Naming, s, ep, source.EpisodeEnd, qualityTag));
         }
 
         return source.ReleaseName;

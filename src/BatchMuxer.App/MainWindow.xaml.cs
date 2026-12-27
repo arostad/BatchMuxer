@@ -29,22 +29,57 @@ public sealed class EpisodeItem
         EpisodeLabels.Format(source.Season, source.Episode, source.EpisodeEnd, source.ReleaseName);
 }
 
-public sealed class TrackRow
+/// <summary>One aligned row: the Before track on the left, the same track after muxing (new number) on the right.</summary>
+public sealed class CompareRow
 {
-    public required string Header { get; init; }
-    public required string Detail { get; init; }
+    public required string BeforeHeader { get; init; }
+    public required string BeforeDetail { get; init; }
+    public required string AfterHeader { get; init; }
+    public required string AfterDetail { get; init; }
 
-    public static TrackRow From(PlannedTrack t, bool showStatus)
+    /// <summary>Dimmed for dropped tracks, whose After cell is an empty slot.</summary>
+    public double AfterOpacity { get; init; } = 1.0;
+
+    public static CompareRow Message(string header, string detail) => new()
+    {
+        BeforeHeader = header,
+        BeforeDetail = detail,
+        AfterHeader = string.Empty,
+        AfterDetail = string.Empty,
+    };
+
+    public static CompareRow From(ComparisonRow row)
+    {
+        var before = Describe(row.Before, row.Before.SourceId, showStatus: true);
+        if (row.After is not { } after)
+        {
+            return new CompareRow
+            {
+                BeforeHeader = before.Header,
+                BeforeDetail = before.Detail,
+                AfterHeader = "—",
+                AfterDetail = "Dropped",
+                AfterOpacity = 0.45,
+            };
+        }
+
+        var afterText = Describe(after, after.OutputIndex, showStatus: false);
+        return new CompareRow
+        {
+            BeforeHeader = before.Header,
+            BeforeDetail = before.Detail,
+            AfterHeader = afterText.Header,
+            AfterDetail = afterText.Detail,
+        };
+    }
+
+    private static (string Header, string Detail) Describe(PlannedTrack t, int id, bool showStatus)
     {
         var name = string.IsNullOrEmpty(t.Name) ? "(no name)" : t.Name;
         var channels = t.AudioChannels is int ch ? $", {ch} ch" : string.Empty;
         var flags = t.FlagsText.Length == 0 ? string.Empty : $"  [{t.FlagsText}]";
-        var status = showStatus ? $"  -  {t.StatusText}" : string.Empty;
-        return new TrackRow
-        {
-            Header = $"[{t.SourceId}] {t.Type}  {name}{status}",
-            Detail = $"{t.Codec}, {t.Language}{channels}{flags}",
-        };
+        var status = showStatus ? $"  —  {t.StatusText}" : string.Empty;
+        return ($"[{id}] {t.Type}  {name}{status}", $"{t.Codec}, {t.Language}{channels}{flags}");
     }
 }
 
@@ -195,12 +230,16 @@ public partial class MainWindow : Window
 
     private void TagBox_TextChanged(object sender, object e)
     {
-        if (!_applyingAutoTag
-            && _autoQualityTag is not null
-            && !string.Equals(TagBox.Text.Trim(), _autoQualityTag, StringComparison.OrdinalIgnoreCase))
+        if (!_applyingAutoTag)
         {
-            // The user changed the auto-filled tag; later season loads must not replace their choice.
-            _autoQualityTag = null;
+            var typed = TagBox.Text.Trim();
+            // An emptied box means "no tag" for this season; a mixed-resolution season leaves it blank on purpose.
+            _qualityTagClearedByUser = typed.Length == 0;
+            if (_autoQualityTag is not null && !string.Equals(typed, _autoQualityTag, StringComparison.OrdinalIgnoreCase))
+            {
+                // The user changed the auto-filled tag; later season loads must not replace their choice.
+                _autoQualityTag = null;
+            }
         }
 
         Settings_Changed(sender, e);
@@ -297,8 +336,8 @@ public partial class MainWindow : Window
         Progress.Visibility = Visibility.Visible;
         Progress.IsIndeterminate = true;
         _episodes.Clear();
-        BeforeList.ItemsSource = null;
-        AfterList.ItemsSource = null;
+        CompareList.ItemsSource = null;
+        SetAfterOutputHeader(null);
         FolderText.Text = path;
 
         try
@@ -421,12 +460,18 @@ public partial class MainWindow : Window
     private string? _autoQualityTag;
     private bool _applyingAutoTag;
 
+    /// <summary>True after the user empties the Quality tag box, so a blank box means "no tag" rather than per-episode tags.</summary>
+    private bool _qualityTagClearedByUser;
+
     /// <summary>
     /// When the quality tag is blank (or still the tag auto-filled for the previous season), fill it from the loaded
-    /// season's release names, e.g. "2160p"/"UHD" -> "4k". A tag the user typed is never replaced.
+    /// season: the video tracks' actual resolution (3840x2160 -> "4k"), or the release/folder names when the
+    /// dimensions are unknown. Mixed resolutions leave the box blank and each episode gets its own tag.
+    /// A tag the user typed is never replaced.
     /// </summary>
     private void AutoFillQualityTag(SeasonScan scan)
     {
+        _qualityTagClearedByUser = false;
         var current = TagBox.Text.Trim();
         var replaceable = current.Length == 0
             || (_autoQualityTag is not null && string.Equals(current, _autoQualityTag, StringComparison.OrdinalIgnoreCase));
@@ -435,7 +480,9 @@ public partial class MainWindow : Window
             return;
         }
 
-        var detected = QualityTagDetector.Detect(scan.DroppedRoot, scan.Episodes.Select(e => e.ReleaseName));
+        var detected = QualityTagDetector.SharedSeasonTag(
+            scan.DroppedRoot,
+            _episodes.Select(e => new QualityTagSource(e.Probe, e.Source.ReleaseName)));
         if (detected is null && current.Length == 0)
         {
             return;
@@ -471,20 +518,25 @@ public partial class MainWindow : Window
                 continue;
             }
 
-            item.Plan = TrackPlanner.Plan(item.Probe, Rules, item.Source.InputPath, OutputPathFor(item.Source));
+            item.Plan = TrackPlanner.Plan(item.Probe, Rules, item.Source.InputPath, OutputPathFor(item));
         }
 
         ShowSelected();
     }
 
-    private string? OutputPathFor(EpisodeSource source)
+    /// <summary>Quality tag for one episode's output name (see <see cref="QualityTagDetector.EffectiveEpisodeTag"/>).</summary>
+    private string EffectiveQualityTag(EpisodeItem item) =>
+        QualityTagDetector.EffectiveEpisodeTag(TagBox.Text, _qualityTagClearedByUser, _scan?.DroppedRoot, item.Probe, item.Source.ReleaseName);
+
+    private string? OutputPathFor(EpisodeItem item)
     {
+        var source = item.Source;
         if (_scan is null || source.Season is not int s || source.Episode is not int ep || string.IsNullOrWhiteSpace(Rules.Naming.ShowName))
         {
             return null;
         }
 
-        return ReleaseInfoWriter.EpisodeOutputPath(_scan.DroppedRoot, Rules.Naming, s, ep, source.EpisodeEnd);
+        return ReleaseInfoWriter.EpisodeOutputPath(_scan.DroppedRoot, Rules.Naming, s, ep, source.EpisodeEnd, EffectiveQualityTag(item));
     }
 
     private async void BrowseOutputFolder_Click(object sender, RoutedEventArgs e)
@@ -519,19 +571,22 @@ public partial class MainWindow : Window
         if (item.Plan is null)
         {
             var message = item.Error ?? "Not read";
-            BeforeList.ItemsSource = new[] { new TrackRow { Header = message, Detail = item.Source.InputPath } };
-            AfterList.ItemsSource = null;
+            CompareList.ItemsSource = new[] { CompareRow.Message(message, item.Source.InputPath) };
+            SetAfterOutputHeader(null);
             return;
         }
 
-        BeforeList.ItemsSource = item.Plan.Before.Select(t => TrackRow.From(t, showStatus: true)).ToList();
-        var after = item.Plan.After.Select(t => TrackRow.From(t, showStatus: true)).ToList();
-        if (item.Plan.OutputPath is { } output)
-        {
-            after.Insert(0, new TrackRow { Header = Path.GetFileName(output), Detail = Path.GetDirectoryName(output) ?? string.Empty });
-        }
+        CompareList.ItemsSource = ComparisonRows.Build(item.Plan).Select(CompareRow.From).ToList();
+        SetAfterOutputHeader(item.Plan.OutputPath);
+    }
 
-        AfterList.ItemsSource = after;
+    private void SetAfterOutputHeader(string? output)
+    {
+        AfterOutputName.Text = output is null ? string.Empty : Path.GetFileName(output);
+        AfterOutputFolder.Text = output is null ? string.Empty : Path.GetDirectoryName(output) ?? string.Empty;
+        var visibility = output is null ? Visibility.Collapsed : Visibility.Visible;
+        AfterOutputName.Visibility = visibility;
+        AfterOutputFolder.Visibility = visibility;
     }
 
     private void AddRule_Click(object sender, RoutedEventArgs e)
@@ -632,6 +687,7 @@ public partial class MainWindow : Window
             EpisodeLabel = i.Label,
             Probe = i.Probe,
             ProbeError = i.Error,
+            QualityTagOverride = EffectiveQualityTag(i),
         }).ToList();
         var reportedProbeFailures = _issues.UnacknowledgedIssues
             .Where(i => i.Stage == MuxIssueStage.Probe)

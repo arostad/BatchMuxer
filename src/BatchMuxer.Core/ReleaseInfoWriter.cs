@@ -130,7 +130,15 @@ public static class ReleaseInfoWriter
     }
 
     public static string EpisodeOutputPath(string droppedRoot, OutputNamingConfig naming, int season, int episode, int? episodeEnd = null) =>
-        Path.Combine(SeasonOutputDirectory(droppedRoot, naming, season), naming.EpisodeFileName(season, episode, episodeEnd));
+        EpisodeOutputPath(droppedRoot, naming, season, episode, episodeEnd, null);
+
+    /// <summary>Output path using <paramref name="qualityTag"/> for this episode; null uses the naming config's tag.</summary>
+    public static string EpisodeOutputPath(string droppedRoot, OutputNamingConfig naming, int season, int episode, int? episodeEnd, string? qualityTag) =>
+        Path.Combine(
+            SeasonOutputDirectory(droppedRoot, naming, season),
+            qualityTag is null
+                ? naming.EpisodeFileName(season, episode, episodeEnd)
+                : naming.EpisodeFileName(season, episode, episodeEnd, qualityTag));
 
     public static string ReleaseInfoPath(string droppedRoot, OutputNamingConfig naming, int season) =>
         Path.Combine(SeasonOutputDirectory(droppedRoot, naming, season), FileName);
