@@ -259,3 +259,94 @@ public class DoubleEpisodeTests : IDisposable
         Assert.Equal(Path.Combine(_root, "Out", "muxed"), ReleaseInfoWriter.MuxedRoot(_root, naming));
     }
 }
+
+public class FourKFilenameEpisodeTests : IDisposable
+{
+    private readonly string _root = Path.Combine(Path.GetTempPath(), "BatchMuxerFourKTests", Guid.NewGuid().ToString("N"));
+
+    public void Dispose()
+    {
+        if (Directory.Exists(_root))
+        {
+            Directory.Delete(_root, recursive: true);
+        }
+
+        GC.SuppressFinalize(this);
+    }
+
+    [Theory]
+    [InlineData("Seinfeld (1989) S02E01 - 4k.mkv", 2, 1)]
+    [InlineData("Seinfeld (1989) S02E02 - 4k.mkv", 2, 2)]
+    [InlineData("Seinfeld (1989) S02E03 - 4k.mkv", 2, 3)]
+    [InlineData("Seinfeld (1989) S02E12 - 4k.mkv", 2, 12)]
+    [InlineData("Seinfeld (1989) S02E01 - 2160p.mkv", 2, 1)]
+    [InlineData("Seinfeld (1989) S02E01 - 1080p.mkv", 2, 1)]
+    [InlineData("Seinfeld (1989) S02E01 - 720p.mkv", 2, 1)]
+    [InlineData("Show S01E01 - 2 Fast 2 Furious.mkv", 1, 1)]
+    [InlineData("Show S01E01 - 3rd Rock.mkv", 1, 1)]
+    [InlineData("Show S01E01 - 4.mkv", 1, 1)]
+    [InlineData("Show S01E01 -4k.mkv", 1, 1)]
+    [InlineData("Show S01E01- 4.mkv", 1, 1)]
+    [InlineData("Show S01E01-4k.mkv", 1, 1)]
+    [InlineData("Show S01E01 - 4th Wall.mkv", 1, 1)]
+    public void Parse_QualityTagOrTitleAfterDash_IsNotAMultiEpisode(string name, int season, int episode)
+    {
+        var n = EpisodeNumberParser.Parse(name);
+        Assert.NotNull(n);
+        Assert.Equal(season, n.Value.Season);
+        Assert.Equal(episode, n.Value.Episode);
+        Assert.Null(n.Value.EpisodeEnd);
+        Assert.False(n.Value.IsDoubleEpisode);
+    }
+
+    [Theory]
+    [InlineData("Seinfeld S03E17-E18 The Boyfriend UHD BluRay 2160p DTS-HD MA 5 1 HEVC REMUX-FraMeSToR", 18)]
+    [InlineData("Seinfeld (1989) S03E17&E18 - 4k.mkv", 18)]
+    [InlineData("Show S03E17-18.mkv", 18)]
+    [InlineData("Show S03E17E18.mkv", 18)]
+    [InlineData("Show S03E17 & E18.mkv", 18)]
+    [InlineData("Show S03E17 - E18.mkv", 18)]
+    [InlineData("Show S03E17&18.mkv", 18)]
+    [InlineData("Show S03E17-18 - 4k.mkv", 18)]
+    public void Parse_GenuineMultiEpisode_StillDetected(string name, int end)
+    {
+        var n = EpisodeNumberParser.Parse(name);
+        Assert.NotNull(n);
+        Assert.Equal(3, n.Value.Season);
+        Assert.Equal(17, n.Value.Episode);
+        Assert.Equal(end, n.Value.EpisodeEnd);
+        Assert.True(n.Value.IsDoubleEpisode);
+    }
+
+    [Fact]
+    public void Parse_ChainedThreePart_KeepsExistingEnd()
+    {
+        // Existing behavior: the first continuation is the end token, so S03E17-E18-E19 ends at 18.
+        var n = EpisodeNumberParser.Parse("Show S03E17-E18-E19.mkv");
+        Assert.Equal(17, n!.Value.Episode);
+        Assert.Equal(18, n.Value.EpisodeEnd);
+    }
+
+    [Fact]
+    public void Scan_FlatFolderOfRenamedMkvs_DoesNotInventDoubleEpisodes()
+    {
+        Directory.CreateDirectory(_root);
+        for (var i = 1; i <= 12; i++)
+        {
+            File.WriteAllBytes(Path.Combine(_root, $"Seinfeld (1989) S02E{i:00} - 4k.mkv"), [0]);
+        }
+
+        var scan = ReleaseInfoWriter.Scan(_root);
+        Assert.Equal(12, scan.Episodes.Count);
+        Assert.All(scan.Episodes, e => Assert.Null(e.EpisodeEnd));
+        Assert.All(scan.Episodes, e => Assert.False(e.IsDoubleEpisode));
+        Assert.Equal(Enumerable.Range(1, 12).Select(i => (int?)i).ToArray(), scan.Episodes.Select(e => e.Episode).ToArray());
+
+        var naming = new OutputNamingConfig { ShowName = "Seinfeld", Year = 1989, QualityTag = "4k" };
+        var first = scan.Episodes[0];
+        Assert.Equal(
+            "Seinfeld (1989) S02E01 - 4k.mkv",
+            Path.GetFileName(ReleaseInfoWriter.EpisodeOutputPath(_root, naming, first.Season!.Value, first.Episode!.Value, first.EpisodeEnd)));
+        Assert.Equal("Seinfeld (1989) S02E01 - 4k", EpisodeLabels.Format(first.Season, first.Episode, first.EpisodeEnd, first.ReleaseName));
+    }
+}

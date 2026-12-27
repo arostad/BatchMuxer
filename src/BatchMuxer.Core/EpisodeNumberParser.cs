@@ -15,9 +15,12 @@ public readonly record struct EpisodeNumbers(int Season, int Episode, int? Episo
 /// <summary>Parses SxxExx and double-episode tokens (S03E17-E18, S03E17&amp;E18, S03E17-18, S03E17&amp;18, S03E17E18).</summary>
 public static partial class EpisodeNumberParser
 {
-    // The second number must not run into more digits or a resolution like "2160p".
+    // Multi-episode continuation. With an explicit E before the second number, spaces around the
+    // separator are fine (S03E17-E18, S03E17 - E18, S03E17 & E18, S03E17E18). A bare second number only
+    // counts when the separator is tight and the number is not followed by a letter (S03E17-18, S03E17&18):
+    // "S02E01 - 4k" and "S01E01 - 2 Fast 2 Furious" use " - " before a quality tag or episode title.
     [GeneratedRegex(
-        @"(?<![A-Za-z0-9])S(\d{1,2})[ ._-]?E(\d{1,3})(?:(?:\s*[-–&+]\s*E?|\s*E)(\d{1,3})(?![0-9])(?![pP](?![A-Za-z])))?",
+        @"(?<![A-Za-z0-9])S(\d{1,2})[ ._-]?E(\d{1,3})(?:(?:\s*[-–&+]\s*E|\s*E)(?<end>\d{1,3})(?![0-9])|[-–&+](?<end>\d{1,3})(?![0-9A-Za-z]))?",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
     private static partial Regex Pattern();
 
@@ -37,9 +40,9 @@ public static partial class EpisodeNumberParser
         var season = int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture);
         var episode = int.Parse(m.Groups[2].Value, CultureInfo.InvariantCulture);
         int? end = null;
-        if (m.Groups[3].Success)
+        if (m.Groups["end"].Success)
         {
-            var candidate = int.Parse(m.Groups[3].Value, CultureInfo.InvariantCulture);
+            var candidate = int.Parse(m.Groups["end"].Value, CultureInfo.InvariantCulture);
             if (candidate > episode)
             {
                 end = candidate;
