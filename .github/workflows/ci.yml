@@ -10,6 +10,10 @@ permissions:
   contents: read
   id-token: write
 
+env:
+  # Release version used in the installer / portable file names.
+  RELEASE_VERSION: 0.1.0-beta.1
+
 jobs:
   build:
     runs-on: windows-latest
@@ -27,7 +31,12 @@ jobs:
         run: dotnet test BatchMuxer.sln -c Release -p:Platform=x64 --no-build
 
       - name: Publish win-x64
-        run: dotnet publish src/BatchMuxer.App/BatchMuxer.App.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained true -o artifacts/publish
+        run: dotnet publish src/BatchMuxer.App/BatchMuxer.App.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained true -p:DebugType=none -o artifacts/publish
+
+      - name: Publish portable single-file exe
+        # Verified on MateBookX: the WinUI 3 single-file exe starts and renders identically to the folder publish
+        # (it extracts its native/PRI files to %TEMP%\.net\BatchMuxer.App on launch).
+        run: dotnet publish src/BatchMuxer.App/BatchMuxer.App.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none -o artifacts/portable
 
       - name: Drop unused RestartAgent.exe
         shell: pwsh
@@ -37,6 +46,16 @@ jobs:
           $agent = Join-Path artifacts/publish 'RestartAgent.exe'
           if (Test-Path $agent) { Remove-Item $agent -Force; Write-Host 'Removed RestartAgent.exe from publish output.' }
           Get-ChildItem -Path artifacts/publish -Filter *.exe -Recurse -File | ForEach-Object { Write-Host ("Publish exe: {0}" -f $_.Name) }
+          Get-ChildItem -Path artifacts/portable -File | ForEach-Object { Write-Host ("Portable output: {0} ({1} bytes)" -f $_.Name, $_.Length) }
+
+      - name: Install Inno Setup 6
+        shell: pwsh
+        run: |
+          $iscc = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
+          if (-not (Test-Path $iscc)) { choco install innosetup --yes --no-progress | Out-Null }
+          if (-not (Test-Path $iscc)) { throw 'Inno Setup 6 (ISCC.exe) is not available.' }
+          & $iscc --version 2>&1 | Select-Object -First 1
+          "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Azure login (main pushes only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -59,18 +78,31 @@ jobs:
           timestamp-rfc3161: http://timestamp.acs.microsoft.com
           timestamp-digest: SHA256
 
+      - name: Sign portable exe (main pushes only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: https://eus.codesigning.azure.net/
+          signing-account-name: dataspike
+          certificate-profile-name: dataspike
+          files-folder: artifacts/portable
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
       - name: Verify signatures (main pushes only)
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         shell: pwsh
         run: |
-          $exes = @(Get-ChildItem -Path artifacts/publish -Filter *.exe -Recurse -File)
-          if ($exes.Count -eq 0) { throw "No .exe files found in artifacts/publish." }
+          $exes = @(Get-ChildItem -Path artifacts/publish -Filter *.exe -Recurse -File) + @(Get-ChildItem -Path artifacts/portable -Filter *.exe -File)
+          if ($exes.Count -lt 2) { throw "Expected signed executables in artifacts/publish and artifacts/portable." }
           $failed = $false
           foreach ($exe in $exes) {
             $sig = Get-AuthenticodeSignature -FilePath $exe.FullName
             $signer = $sig.SignerCertificate.Subject
             $timestamper = $sig.TimeStamperCertificate.Subject
-            Write-Host ("File: {0}" -f $exe.FullName.Substring((Resolve-Path artifacts/publish).Path.Length + 1))
+            Write-Host ("File: {0}" -f (Resolve-Path -Relative $exe.FullName))
             Write-Host ("  Status: {0}" -f $sig.Status)
             Write-Host ("  Signer: {0}" -f $signer)
             Write-Host ("  Timestamper: {0}" -f $timestamper)
@@ -84,28 +116,79 @@ jobs:
           Write-Host "Timestamp server requested: http://timestamp.acs.microsoft.com"
           if ($failed) { throw "One or more executables are not validly signed by CN=Andrew Rostad with a timestamp." }
 
-      - name: Package and checksum
+      - name: Package portable and compile installer
         shell: pwsh
         run: |
-          $out = "artifacts/package"
+          $out = "artifacts/release"
           New-Item -ItemType Directory -Force -Path $out | Out-Null
-          $zip = Join-Path $out "BatchMuxer-win-x64.zip"
-          Compress-Archive -Path artifacts/publish/* -DestinationPath $zip -Force
-          function Write-Sha256($path, $dest) {
-            $hash = (Get-FileHash -Algorithm SHA256 -Path $path).Hash.ToLowerInvariant()
-            "$hash  $(Split-Path $path -Leaf)" | Set-Content -Path $dest -Encoding ascii
-          }
-          Write-Sha256 $zip "$zip.sha256"
-          Get-ChildItem -Path artifacts/publish -Filter *.exe -Recurse -File | ForEach-Object {
-            $rel = $_.FullName.Substring((Resolve-Path artifacts/publish).Path.Length + 1) -replace '[\/]', '_'
-            Copy-Item $_.FullName (Join-Path $out $rel)
-            Write-Sha256 $_.FullName (Join-Path $out "$rel.sha256")
-          }
-          Get-ChildItem $out | ForEach-Object { Write-Host $_.Name }
+          $portable = Join-Path $out "BatchMuxer-$env:RELEASE_VERSION-win-x64-portable.exe"
+          Copy-Item artifacts/portable/BatchMuxer.App.exe $portable
+          & $env:ISCC "/DMyAppVersion=$env:RELEASE_VERSION" "/DPublishDir=$(Resolve-Path artifacts/publish)" "/DOutputDir=$(Resolve-Path $out)" installer/BatchMuxer.iss
+          if ($LASTEXITCODE -ne 0) { throw "ISCC failed with exit code $LASTEXITCODE." }
+          $setup = Join-Path $out "BatchMuxer-$env:RELEASE_VERSION-win-x64-Setup.exe"
+          if (-not (Test-Path $setup)) { throw "Installer was not produced: $setup" }
+          Get-ChildItem $out | ForEach-Object { Write-Host ("{0} ({1} bytes)" -f $_.Name, $_.Length) }
 
-      - name: Upload package
+      - name: Stage installer for signing
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: |
+          # Sign only the installer here; the portable exe in artifacts/release is already signed.
+          New-Item -ItemType Directory -Force -Path artifacts/installer | Out-Null
+          Move-Item "artifacts/release/BatchMuxer-$env:RELEASE_VERSION-win-x64-Setup.exe" artifacts/installer/
+
+      - name: Sign installer (main pushes only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: azure/artifact-signing-action@v2
+        with:
+          endpoint: https://eus.codesigning.azure.net/
+          signing-account-name: dataspike
+          certificate-profile-name: dataspike
+          files-folder: artifacts/installer
+          files-folder-filter: exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      - name: Return signed installer
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: Move-Item "artifacts/installer/BatchMuxer-$env:RELEASE_VERSION-win-x64-Setup.exe" artifacts/release/ -Force
+
+      - name: Verify installer and portable signatures (main pushes only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: |
+          $failed = $false
+          foreach ($name in "BatchMuxer-$env:RELEASE_VERSION-win-x64-Setup.exe", "BatchMuxer-$env:RELEASE_VERSION-win-x64-portable.exe") {
+            $sig = Get-AuthenticodeSignature -FilePath "artifacts/release/$name"
+            Write-Host ("File: {0}" -f $name)
+            Write-Host ("  Status: {0}" -f $sig.Status)
+            Write-Host ("  Signer: {0}" -f $sig.SignerCertificate.Subject)
+            Write-Host ("  Timestamper: {0}" -f $sig.TimeStamperCertificate.Subject)
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notlike '*CN=Andrew Rostad*' -or $null -eq $sig.TimeStamperCertificate) {
+              Write-Host "  RESULT: FAILED"
+              $failed = $true
+            } else {
+              Write-Host "  RESULT: OK"
+            }
+          }
+          if ($failed) { throw "Installer or portable exe is not validly signed by CN=Andrew Rostad with a timestamp." }
+
+      - name: Write SHA256SUMS.txt (after signing)
+        shell: pwsh
+        run: |
+          $out = "artifacts/release"
+          $lines = Get-ChildItem $out -File | Where-Object { $_.Name -ne 'SHA256SUMS.txt' } | Sort-Object Name | ForEach-Object {
+            "{0}  {1}" -f (Get-FileHash -Algorithm SHA256 -Path $_.FullName).Hash.ToLowerInvariant(), $_.Name
+          }
+          $lines | Set-Content -Path (Join-Path $out 'SHA256SUMS.txt') -Encoding ascii
+          Get-Content (Join-Path $out 'SHA256SUMS.txt')
+
+      - name: Upload release files
         uses: actions/upload-artifact@v4
         with:
-          name: BatchMuxer-win-x64
-          path: artifacts/package/
+          name: BatchMuxer-release-win-x64
+          path: artifacts/release/
           if-no-files-found: error
+          retention-days: 1
