@@ -50,14 +50,21 @@ public sealed class OutputNamingConfig
     /// <summary>Optional trailing tag, e.g. "4k".</summary>
     public string QualityTag { get; set; } = string.Empty;
 
+    /// <summary>
+    /// Optional output folder. Null/empty: output goes to &lt;season folder&gt;\MUXED\...; otherwise &lt;this folder&gt;\MUXED\...
+    /// (or straight into this folder when it already ends in MUXED).
+    /// </summary>
+    public string? OutputRootOverride { get; set; }
+
     public string ShowFolderName => Year is int y ? $"{ShowName} ({y})" : ShowName;
 
     public string SeasonFolderName(int season) => $"Season {season:00}";
 
-    public string EpisodeFileName(int season, int episode)
+    /// <summary>"Seinfeld (1989) S03E01 - 4k.mkv", or "Seinfeld (1989) S03E17&amp;E18 - 4k.mkv" for a double episode.</summary>
+    public string EpisodeFileName(int season, int episode, int? episodeEnd = null)
     {
         var tag = string.IsNullOrWhiteSpace(QualityTag) ? string.Empty : $" - {QualityTag.Trim()}";
-        return $"{ShowFolderName} S{season:00}E{episode:00}{tag}.mkv";
+        return $"{ShowFolderName} {EpisodeNumberParser.Token(season, episode, episodeEnd)}{tag}.mkv";
     }
 }
 

@@ -9,6 +9,7 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
@@ -91,8 +92,22 @@
             <CheckBox Grid.Column="5" x:Name="ChaptersBox" Content="Include chapters" VerticalAlignment="Bottom" Checked="Settings_Changed" Unchecked="Settings_Changed" />
         </Grid>
 
-        <!-- Episodes + Before / After -->
+        <!-- Optional output folder (default: <season folder>\MUXED) -->
         <Grid Grid.Row="3" ColumnSpacing="8">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Grid.Column="0" Text="Output folder" VerticalAlignment="Center" />
+            <TextBox Grid.Column="1" x:Name="OutputFolderBox" PlaceholderText="Default: &lt;season folder&gt;\MUXED" TextChanged="Settings_Changed" />
+            <Button Grid.Column="2" Content="Browse" Click="BrowseOutputFolder_Click" />
+            <Button Grid.Column="3" Content="Clear" Click="ClearOutputFolder_Click" ToolTipService.ToolTip="Use the default: &lt;season folder&gt;\MUXED" />
+        </Grid>
+
+        <!-- Episodes + Before / After -->
+        <Grid Grid.Row="4" ColumnSpacing="8">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" MinWidth="0" />
                 <ColumnDefinition Width="2*" MinWidth="0" />
@@ -156,7 +171,7 @@
         </Grid>
 
         <!-- Custom rules -->
-        <Grid Grid.Row="4" ColumnSpacing="8" RowSpacing="4">
+        <Grid Grid.Row="5" ColumnSpacing="8" RowSpacing="4">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
@@ -171,8 +186,8 @@
             <Button Grid.Row="1" Grid.Column="1" Content="Add" Click="AddRule_Click" />
             <Button Grid.Row="1" Grid.Column="2" Content="Remove selected" Click="RemoveRule_Click" />
         </Grid>
-        <ListView Grid.Row="5" x:Name="CustomRulesList" MaxHeight="120" SelectionMode="Single" />
+        <ListView Grid.Row="6" x:Name="CustomRulesList" MaxHeight="120" SelectionMode="Single" />
 
-        <ProgressBar x:Name="Progress" Grid.Row="5" VerticalAlignment="Bottom" IsIndeterminate="False" Visibility="Collapsed" />
+        <ProgressBar x:Name="Progress" Grid.Row="6" VerticalAlignment="Bottom" IsIndeterminate="False" Visibility="Collapsed" />
     </Grid>
 </Window>

@@ -1,5 +1,4 @@
 using System.Text;
-using System.Text.RegularExpressions;
 
 namespace BatchMuxer.Core;
 
@@ -12,6 +11,11 @@ public sealed class EpisodeSource
 
     public int? Season { get; init; }
     public int? Episode { get; init; }
+
+    /// <summary>Last episode number when this file is a double/multi episode (S03E17-E18 -> 18); otherwise null.</summary>
+    public int? EpisodeEnd { get; init; }
+
+    public bool IsDoubleEpisode => Episode is int e && EpisodeEnd is int end && end > e;
 }
 
 public sealed class SeasonScan
@@ -20,13 +24,10 @@ public sealed class SeasonScan
     public required IReadOnlyList<EpisodeSource> Episodes { get; init; }
 }
 
-public static partial class ReleaseInfoWriter
+public static class ReleaseInfoWriter
 {
     public const string FileName = "Release Info.txt";
     public const string MuxedFolderName = "MUXED";
-
-    [GeneratedRegex(@"S(\d{1,2})E(\d{1,3})", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
-    private static partial Regex EpisodePattern();
 
     /// <summary>
     /// Finds episodes under a dropped season folder. Uses release subfolders that contain an MKV;
@@ -64,6 +65,7 @@ public static partial class ReleaseInfoWriter
         var sorted = episodes
             .OrderBy(e => e.Season ?? int.MaxValue)
             .ThenBy(e => e.Episode ?? int.MaxValue)
+            .ThenBy(e => e.EpisodeEnd ?? e.Episode ?? int.MaxValue)
             .ThenBy(e => e.ReleaseName, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
@@ -77,18 +79,15 @@ public static partial class ReleaseInfoWriter
 
     private static EpisodeSource MakeEpisode(string mkv, string releaseName)
     {
-        var m = EpisodePattern().Match(releaseName);
-        if (!m.Success)
-        {
-            m = EpisodePattern().Match(Path.GetFileName(mkv));
-        }
+        var n = EpisodeNumberParser.Parse(releaseName) ?? EpisodeNumberParser.Parse(Path.GetFileName(mkv));
 
         return new EpisodeSource
         {
             InputPath = mkv,
             ReleaseName = releaseName,
-            Season = m.Success ? int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture) : null,
-            Episode = m.Success ? int.Parse(m.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture) : null,
+            Season = n?.Season,
+            Episode = n?.Episode,
+            EpisodeEnd = n?.EpisodeEnd,
         };
     }
 
@@ -99,14 +98,39 @@ public static partial class ReleaseInfoWriter
         return string.Join("\r\n", episodes.Select(e => e.ReleaseName));
     }
 
+    /// <summary>
+    /// The MUXED folder: &lt;dropped season folder&gt;\MUXED, or &lt;OutputRootOverride&gt;\MUXED when an output folder is set.
+    /// An override that already ends in MUXED is used as-is (never MUXED\MUXED).
+    /// </summary>
+    public static string MuxedRoot(string droppedRoot, OutputNamingConfig naming)
+    {
+        ArgumentNullException.ThrowIfNull(naming);
+        var over = naming.OutputRootOverride?.Trim().Trim('"');
+        if (string.IsNullOrWhiteSpace(over))
+        {
+            return Path.Combine(droppedRoot, MuxedFolderName);
+        }
+
+        var trimmed = over.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        if (trimmed.Length == 0 || trimmed.EndsWith(':'))
+        {
+            // Drive root such as "F:\".
+            trimmed = over;
+        }
+
+        return string.Equals(Path.GetFileName(trimmed), MuxedFolderName, StringComparison.OrdinalIgnoreCase)
+            ? trimmed
+            : Path.Combine(trimmed, MuxedFolderName);
+    }
+
     public static string SeasonOutputDirectory(string droppedRoot, OutputNamingConfig naming, int season)
     {
         ArgumentNullException.ThrowIfNull(naming);
-        return Path.Combine(droppedRoot, MuxedFolderName, naming.ShowFolderName, naming.SeasonFolderName(season));
+        return Path.Combine(MuxedRoot(droppedRoot, naming), naming.ShowFolderName, naming.SeasonFolderName(season));
     }
 
-    public static string EpisodeOutputPath(string droppedRoot, OutputNamingConfig naming, int season, int episode) =>
-        Path.Combine(SeasonOutputDirectory(droppedRoot, naming, season), naming.EpisodeFileName(season, episode));
+    public static string EpisodeOutputPath(string droppedRoot, OutputNamingConfig naming, int season, int episode, int? episodeEnd = null) =>
+        Path.Combine(SeasonOutputDirectory(droppedRoot, naming, season), naming.EpisodeFileName(season, episode, episodeEnd));
 
     public static string ReleaseInfoPath(string droppedRoot, OutputNamingConfig naming, int season) =>
         Path.Combine(SeasonOutputDirectory(droppedRoot, naming, season), FileName);

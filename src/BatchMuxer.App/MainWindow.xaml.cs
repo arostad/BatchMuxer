@@ -23,10 +23,10 @@ public sealed class EpisodeItem
 
     public string Label => EpisodeItem.LabelFor(Source);
 
-    public string Display => EpisodeLabels.Format(Source.Season, Source.Episode, Source.ReleaseName, "  ");
+    public string Display => EpisodeLabels.Format(Source.Season, Source.Episode, Source.EpisodeEnd, Source.ReleaseName, "  ");
 
     public static string LabelFor(EpisodeSource source) =>
-        EpisodeLabels.Format(source.Season, source.Episode, source.ReleaseName);
+        EpisodeLabels.Format(source.Season, source.Episode, source.EpisodeEnd, source.ReleaseName);
 }
 
 public sealed class TrackRow
@@ -158,6 +158,7 @@ public partial class MainWindow : Window
         ManualLangBox.Text = Rules.ManualOriginalLanguage;
         ManualLangBox.IsEnabled = Rules.OriginalLanguageMode == OriginalLanguageMode.Manual;
         ChaptersBox.IsChecked = Rules.IncludeChapters;
+        OutputFolderBox.Text = Rules.Naming.OutputRootOverride ?? string.Empty;
         ThemeBox.SelectedIndex = (int)Rules.Theme;
         foreach (var rule in Rules.CustomRules)
         {
@@ -177,6 +178,8 @@ public partial class MainWindow : Window
 
         Rules.ManualOriginalLanguage = ManualLangBox.Text.Trim();
         Rules.IncludeChapters = ChaptersBox.IsChecked == true;
+        var outputFolder = OutputFolderBox.Text.Trim().Trim('"');
+        Rules.Naming.OutputRootOverride = outputFolder.Length == 0 ? null : outputFolder;
         ManualLangBox.IsEnabled = Rules.OriginalLanguageMode == OriginalLanguageMode.Manual;
     }
 
@@ -357,6 +360,42 @@ public partial class MainWindow : Window
         if (loaded && _scan is not null)
         {
             await LookUpYearForLoadedFolderAsync(_scan);
+            await WarnAboutDoubleEpisodesAsync();
+        }
+    }
+
+    /// <summary>After a season loads, warn when a detected double episode is not close to twice a typical single episode.</summary>
+    private async Task WarnAboutDoubleEpisodesAsync()
+    {
+        var measurements = new List<EpisodeMeasurement>();
+        foreach (var item in _episodes)
+        {
+            TimeSpan? duration = item.Probe?.Container?.Properties.Duration is long ns && ns > 0
+                ? TimeSpan.FromTicks(ns / 100)
+                : null;
+            long? size = null;
+            try
+            {
+                var info = new FileInfo(item.Source.InputPath);
+                size = info.Exists ? info.Length : null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+
+            measurements.Add(new EpisodeMeasurement(
+                item.Source.Season,
+                item.Source.Episode,
+                item.Source.EpisodeEnd,
+                item.Source.ReleaseName,
+                duration,
+                size));
+        }
+
+        var anomalies = DoubleEpisodeValidator.FindAnomalies(measurements);
+        if (anomalies.Count > 0)
+        {
+            await ShowMessageAsync("Double episode check", DoubleEpisodeValidator.BuildDialogText(anomalies));
         }
     }
 
@@ -387,7 +426,27 @@ public partial class MainWindow : Window
             return null;
         }
 
-        return ReleaseInfoWriter.EpisodeOutputPath(_scan.DroppedRoot, Rules.Naming, s, ep);
+        return ReleaseInfoWriter.EpisodeOutputPath(_scan.DroppedRoot, Rules.Naming, s, ep, source.EpisodeEnd);
+    }
+
+    private async void BrowseOutputFolder_Click(object sender, RoutedEventArgs e)
+    {
+        var picker = new FolderPicker
+        {
+            SuggestedStartLocation = PickerLocationId.ComputerFolder,
+        };
+        picker.FileTypeFilter.Add("*");
+        InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
+        var folder = await picker.PickSingleFolderAsync();
+        if (folder is not null)
+        {
+            OutputFolderBox.Text = folder.Path;
+        }
+    }
+
+    private void ClearOutputFolder_Click(object sender, RoutedEventArgs e)
+    {
+        OutputFolderBox.Text = string.Empty;
     }
 
     private void EpisodeList_SelectionChanged(object sender, SelectionChangedEventArgs e) => ShowSelected();
@@ -495,7 +554,7 @@ public partial class MainWindow : Window
                     continue;
                 }
 
-                var output = ReleaseInfoWriter.EpisodeOutputPath(_scan.DroppedRoot, Rules.Naming, s, ep);
+                var output = ReleaseInfoWriter.EpisodeOutputPath(_scan.DroppedRoot, Rules.Naming, s, ep, item.Source.EpisodeEnd);
                 Directory.CreateDirectory(Path.GetDirectoryName(output)!);
                 var plan = TrackPlanner.Plan(item.Probe, Rules, item.Source.InputPath, output);
                 try

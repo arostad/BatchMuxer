@@ -41,8 +41,21 @@ public static partial class ShowTitleDetector
         var parent = Path.GetFileName(Path.GetDirectoryName(root) ?? string.Empty);
 
         var fromFolder = Parse(folder);
+        var names = releaseNames.ToList();
         if (fromFolder is not null)
         {
+            // A generic container folder (e.g. "ScratchDisk") is not the show: when the episode release names
+            // agree on a different title and none of them mentions the folder title, trust the release names.
+            // Only release names that start with the show title ("Seinfeld S03E01 ...") count; "S01E01 Something"
+            // names the episode, not the show.
+            var releaseTitle = MajorityReleaseTitle(names.Where(TitleComesBeforeEpisodeToken));
+            if (releaseTitle is not null
+                && !SameTitle(releaseTitle.Title, fromFolder.Title)
+                && !names.Any(n => ImdbYearLookup.NormalizeTitle(n).Contains(ImdbYearLookup.NormalizeTitle(fromFolder.Title), StringComparison.Ordinal)))
+            {
+                return new DetectedShowTitle(releaseTitle.Title, fromFolder.Year ?? releaseTitle.Year);
+            }
+
             return fromFolder;
         }
 
@@ -52,7 +65,17 @@ public static partial class ShowTitleDetector
             return fromParent;
         }
 
-        // Release names: take the most common guessed title.
+        var fromReleases = MajorityReleaseTitle(names);
+        if (fromReleases is null)
+        {
+            return null;
+        }
+
+        return new DetectedShowTitle(fromReleases.Title, fromReleases.Year ?? fromFolder?.Year ?? fromParent?.Year);
+    }
+
+    private static DetectedShowTitle? MajorityReleaseTitle(IEnumerable<string> releaseNames)
+    {
         var guesses = releaseNames.Select(Parse).Where(g => g is not null).Select(g => g!).ToList();
         if (guesses.Count == 0)
         {
@@ -63,9 +86,18 @@ public static partial class ShowTitleDetector
             .GroupBy(g => ImdbYearLookup.NormalizeTitle(g.Title), StringComparer.Ordinal)
             .OrderByDescending(g => g.Count())
             .First();
-        var year = best.Select(g => g.Year).FirstOrDefault(y => y is not null) ?? fromFolder?.Year ?? fromParent?.Year;
-        return new DetectedShowTitle(best.First().Title, year);
+        return new DetectedShowTitle(best.First().Title, best.Select(g => g.Year).FirstOrDefault(y => y is not null));
     }
+
+    private static bool TitleComesBeforeEpisodeToken(string name)
+    {
+        var text = (name ?? string.Empty).Replace('_', ' ').Replace('.', ' ').TrimStart();
+        var ep = EpisodeToken().Match(text);
+        return ep.Success && ep.Index > 0 && HasLetters(CleanTitle(text[..ep.Index]));
+    }
+
+    private static bool SameTitle(string a, string b) =>
+        string.Equals(ImdbYearLookup.NormalizeTitle(a), ImdbYearLookup.NormalizeTitle(b), StringComparison.Ordinal);
 
     /// <summary>Parses one folder or release name. Null when nothing title-like remains.</summary>
     public static DetectedShowTitle? Parse(string? name)
