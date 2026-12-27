@@ -8,19 +8,19 @@ using Microsoft.UI.Xaml.Media.Imaging;
 
 namespace BatchMuxer.App;
 
-/// <summary>About BatchMuxer: icon + name/version/tagline, credit and links, launch-check setting with privacy note, status, Check for updates / Close.</summary>
+/// <summary>About BatchMuxer dialog (Standards.md v0.1.63).</summary>
 public sealed class AboutDialog
 {
     public const string Tagline = "Inspect, prune, rename, reorder, and remux MKV tracks across season folders.";
 
-    public const string PrivacyText =
-        "Each update check fetches the latest version number from batchmuxer-update-pings.dataspike.workers.dev (falling back to GitHub Releases). "
-        + "It records only an anonymous daily count by country and state/province \u2014 never your IP address or personal data.";
+    public const string PrivacyText = UpdateRules.PrivacyDisclaimer;
 
     private readonly ContentDialog _dialog;
     private readonly AppSettings _settings;
     private readonly CheckBox _launchCheck = new() { Content = "Check for updates at launch (recommended)", MinHeight = 0 };
-    private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, MinHeight = 20 };
+    private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+    private readonly Button _checkButton = new() { Content = "Check for updates" };
+    private readonly Button _closeButton = new() { Content = "Close" };
     private readonly Func<bool> _isMuxing;
     private readonly Func<StagedUpdate, Task> _applyUpdate;
     private AppVersion? _available;
@@ -35,10 +35,15 @@ public sealed class AboutDialog
         _applyUpdate = applyUpdate;
 
         var version = UpdateInstaller.CurrentVersionText;
+
+        // 1. Header block: icon on left; right column has bold BatchMuxer, bold Version X.Y.Z, underlined GitHub project page link.
+        var projectLink = new TextBlock();
+        projectLink.Inlines.Add(Link("GitHub project page", "https://github.com/arostad/BatchMuxer", underline: true));
+
         var headerText = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         headerText.Children.Add(new TextBlock { Text = "BatchMuxer", FontSize = 20, FontWeight = FontWeights.SemiBold });
-        headerText.Children.Add(new TextBlock { Text = "Version " + version });
-        headerText.Children.Add(new TextBlock { Text = Tagline, TextWrapping = TextWrapping.Wrap, Opacity = 0.85 });
+        headerText.Children.Add(new TextBlock { Text = "Version " + version, FontWeight = FontWeights.SemiBold });
+        headerText.Children.Add(projectLink);
 
         var header = new Grid { ColumnSpacing = 16 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -51,26 +56,33 @@ public sealed class AboutDialog
                 Source = new BitmapImage(new Uri(iconPath)),
                 Width = 56,
                 Height = 56,
-                VerticalAlignment = VerticalAlignment.Top,
+                VerticalAlignment = VerticalAlignment.Center,
             });
         }
 
         Grid.SetColumn(headerText, 1);
         header.Children.Add(headerText);
 
+        // 2. One-line description below the header block.
+        var description = new TextBlock
+        {
+            Text = Tagline,
+            TextWrapping = TextWrapping.Wrap,
+            Opacity = 0.9,
+        };
+
+        // 3. Credits & license (no trailing period).
         var credit = new TextBlock();
         credit.Inlines.Add(new Run { Text = "App created by " });
         credit.Inlines.Add(Link("Andy Rostad", "https://github.com/arostad"));
         var license = new TextBlock();
         license.Inlines.Add(new Run { Text = "Released under the " });
         license.Inlines.Add(Link("MIT License", "https://github.com/arostad/BatchMuxer/blob/main/LICENSE"));
-        var project = new TextBlock();
-        project.Inlines.Add(Link("GitHub project page", "https://github.com/arostad/BatchMuxer"));
         var credits = new StackPanel { Spacing = 4 };
         credits.Children.Add(credit);
         credits.Children.Add(license);
-        credits.Children.Add(project);
 
+        // 4. Controls + 5. Muted privacy disclaimer.
         _launchCheck.IsChecked = settings.CheckForUpdatesAtLaunch;
         _launchCheck.Checked += LaunchCheckChanged;
         _launchCheck.Unchecked += LaunchCheckChanged;
@@ -80,29 +92,54 @@ public sealed class AboutDialog
             TextWrapping = TextWrapping.Wrap,
             FontSize = 12,
             Opacity = 0.7,
-            Margin = new Thickness(28, 0, 0, 0),
         };
-        var updates = new StackPanel { Spacing = 4 };
+        var updates = new StackPanel { Spacing = 8 };
         updates.Children.Add(_launchCheck);
         updates.Children.Add(privacy);
 
-        var panel = new StackPanel { Spacing = 16, MinWidth = 420 };
+        // 6. Footer bar with subtle top divider: Left = secondary Check for updates, Right = primary accent Close.
+        if (Application.Current.Resources.TryGetValue("AccentButtonStyle", out var accentStyle) && accentStyle is Style style)
+        {
+            _closeButton.Style = style;
+        }
+
+        _checkButton.Click += OnCheckClick;
+        _closeButton.Click += (_, _) => _dialog?.Hide();
+
+        var footerGrid = new Grid { Padding = new Thickness(0, 12, 0, 0) };
+        footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        footerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        Grid.SetColumn(_checkButton, 0);
+        Grid.SetColumn(_closeButton, 2);
+        footerGrid.Children.Add(_checkButton);
+        footerGrid.Children.Add(_closeButton);
+
+        var footer = new Border
+        {
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            BorderBrush = Application.Current.Resources.TryGetValue("DividerStrokeColorDefaultBrush", out var div) && div is Brush b
+                ? b
+                : new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(40, 128, 128, 128)),
+            Margin = new Thickness(0, 4, 0, 0),
+            Child = footerGrid,
+        };
+
+        var panel = new StackPanel { Spacing = 14, MinWidth = 440 };
         panel.Children.Add(header);
+        panel.Children.Add(description);
         panel.Children.Add(credits);
         panel.Children.Add(updates);
         panel.Children.Add(_status);
+        panel.Children.Add(footer);
 
         _dialog = new ContentDialog
         {
             Title = "About BatchMuxer",
             Content = panel,
-            PrimaryButtonText = "Check for updates",
-            CloseButtonText = "Close",
-            DefaultButton = ContentDialogButton.Close,
             XamlRoot = root,
         };
-        _dialog.Resources["ContentDialogMaxWidth"] = 640.0;
-        _dialog.PrimaryButtonClick += OnPrimaryClick;
+        _dialog.Resources["ContentDialogMaxWidth"] = 580.0;
 
         if (known is { Succeeded: true })
         {
@@ -114,9 +151,13 @@ public sealed class AboutDialog
 
     public void SetTheme(ElementTheme theme) => _dialog.RequestedTheme = theme;
 
-    private static Hyperlink Link(string text, string url)
+    private static Hyperlink Link(string text, string url, bool underline = false)
     {
-        var link = new Hyperlink { NavigateUri = new Uri(url) };
+        var link = new Hyperlink
+        {
+            NavigateUri = new Uri(url),
+            UnderlineStyle = underline ? UnderlineStyle.Single : UnderlineStyle.None,
+        };
         link.Inlines.Add(new Run { Text = text });
         return link;
     }
@@ -127,10 +168,8 @@ public sealed class AboutDialog
         SettingsStore.Save(_settings);
     }
 
-    private async void OnPrimaryClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
+    private async void OnCheckClick(object sender, RoutedEventArgs e)
     {
-        // Keep the dialog open for both checking and installing.
-        args.Cancel = true;
         if (_busy)
         {
             return;
@@ -138,13 +177,13 @@ public sealed class AboutDialog
 
         if (_available is not null)
         {
-            await DownloadAndInstallAsync(sender);
+            await DownloadAndInstallAsync();
             return;
         }
 
         _busy = true;
-        sender.IsPrimaryButtonEnabled = false;
-        _status.Text = "Checking\u2026";
+        _checkButton.IsEnabled = false;
+        SetStatus("Checking…");
         try
         {
             using var client = new UpdateClient(UpdateInstaller.CurrentVersionText);
@@ -154,8 +193,14 @@ public sealed class AboutDialog
         finally
         {
             _busy = false;
-            sender.IsPrimaryButtonEnabled = true;
+            _checkButton.IsEnabled = true;
         }
+    }
+
+    private void SetStatus(string text)
+    {
+        _status.Text = text;
+        _status.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void ShowCheckResult(UpdateCheckResult result)
@@ -163,23 +208,23 @@ public sealed class AboutDialog
         var current = UpdateInstaller.CurrentVersionText;
         if (!result.Succeeded || result.RemoteVersion is null)
         {
-            _status.Text = "Couldn't check for updates. " + (result.Error ?? string.Empty);
+            SetStatus("Couldn't check for updates. " + (result.Error ?? string.Empty));
             return;
         }
 
         if (result.IsNewer)
         {
             _available = result.RemoteVersion;
-            _status.Text = $"Update available: v{result.RemoteVersion}";
-            _dialog.PrimaryButtonText = "Update now";
+            SetStatus($"Update available: v{result.RemoteVersion}");
+            _checkButton.Content = "Update now";
         }
         else
         {
-            _status.Text = $"You're up to date (v{current}).";
+            SetStatus($"You're up to date (v{current}).");
         }
     }
 
-    private async Task DownloadAndInstallAsync(ContentDialog sender)
+    private async Task DownloadAndInstallAsync()
     {
         if (_available is null)
         {
@@ -188,34 +233,36 @@ public sealed class AboutDialog
 
         if (_isMuxing())
         {
-            _status.Text = "A mux is running. Install the update after it finishes.";
+            SetStatus("A mux is running. Install the update after it finishes.");
             return;
         }
 
         _busy = true;
-        sender.IsPrimaryButtonEnabled = false;
+        _checkButton.IsEnabled = false;
         try
         {
-            var progress = new Progress<double>(p => _status.Text = $"Downloading v{_available}\u2026 {p:P0}");
-            _status.Text = $"Downloading v{_available}\u2026";
+            var progress = new Progress<double>(p => SetStatus($"Downloading v{_available}… {p:P0}"));
+            SetStatus($"Downloading v{_available}…");
             var staged = await UpdateInstaller.DownloadAsync(_available, progress, CancellationToken.None);
             if (_isMuxing())
             {
-                _status.Text = "A mux is running. Install the update after it finishes.";
+                SetStatus("A mux is running. Install the update after it finishes.");
                 return;
             }
 
-            _status.Text = "Installing\u2026 BatchMuxer will restart.";
+            SetStatus("Installing… BatchMuxer will restart.");
             await _applyUpdate(staged);
         }
         catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidOperationException or UnauthorizedAccessException or OperationCanceledException or System.ComponentModel.Win32Exception)
         {
-            _status.Text = "Update failed: " + UpdateClient.Describe(ex);
+            SetStatus("Update failed: " + UpdateClient.Describe(ex));
         }
         finally
         {
             _busy = false;
-            sender.IsPrimaryButtonEnabled = true;
+            _checkButton.IsEnabled = true;
         }
     }
 }
+
+

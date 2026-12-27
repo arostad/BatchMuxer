@@ -1,0 +1,12 @@
+BatchMuxer — Update Check Privacy Notice
+
+When update checks are enabled, BatchMuxer fetches version.txt from
+batchmuxer-update-pings.dataspike.workers.dev (falling back to GitHub Releases
+if the update server is unreachable).
+
+- It records only a daily count of update checks by country and region.
+- IP addresses and user-agent strings are never stored.
+- Cloudflare or GitHub sees your IP address during the connection, as with any
+  web request.
+- You can opt out in this installer (uncheck "Check for updates at launch"),
+  in the About dialog, or in Settings -> General.

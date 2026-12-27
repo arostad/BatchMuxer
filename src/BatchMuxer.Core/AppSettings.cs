@@ -6,6 +6,9 @@ public sealed class AppSettings
     /// <summary>Schema written by this version. Older files (missing or 0) get the one-time scaffold-default cleanup.</summary>
     public const int CurrentSchema = 1;
 
+    public const int MinConcurrentJobs = 1;
+    public const int MaxConcurrentJobsLimit = 4;
+
     public int Schema { get; set; }
 
     public MuxRuleConfig Rules { get; set; } = MuxRuleConfig.CreateDefault();
@@ -16,8 +19,14 @@ public sealed class AppSettings
     /// <summary>Check for updates when the app starts.</summary>
     public bool CheckForUpdatesAtLaunch { get; set; } = true;
 
+    /// <summary>Maximum number of mux jobs to run concurrently (1..4). Default is 1.</summary>
+    public int MaxConcurrentJobs { get; set; } = 1;
+
+
     /// <summary>User-chosen mkvmerge.exe path. Null/empty: auto-detect.</summary>
     public string? MkvMergePathOverride { get; set; }
+
+    public static int ClampConcurrentJobs(int value) => Math.Clamp(value, MinConcurrentJobs, MaxConcurrentJobsLimit);
 
     /// <summary>
     /// Settings saved by beta.1 contain the scaffold's "Notes About Nothing" custom rule even when the user never
@@ -46,6 +55,7 @@ public sealed class AppSettings
 
         MkvMergePathOverride = Clean(MkvMergePathOverride);
         DefaultOutputFolder = Clean(DefaultOutputFolder);
+        MaxConcurrentJobs = ClampConcurrentJobs(MaxConcurrentJobs);
         Rules.MkvMergePath = MkvMergePathOverride;
     }
 
@@ -54,6 +64,7 @@ public sealed class AppSettings
     {
         MkvMergePathOverride = Clean(MkvMergePathOverride);
         DefaultOutputFolder = Clean(DefaultOutputFolder);
+        MaxConcurrentJobs = ClampConcurrentJobs(MaxConcurrentJobs);
         Rules.MkvMergePath = MkvMergePathOverride;
     }
 
@@ -63,3 +74,5 @@ public sealed class AppSettings
         return string.IsNullOrEmpty(trimmed) ? null : trimmed;
     }
 }
+
+

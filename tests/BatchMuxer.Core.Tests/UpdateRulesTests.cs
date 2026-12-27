@@ -219,4 +219,33 @@ public class UpdateRulesTests
         await Assert.ThrowsAsync<HttpRequestException>(() => client.ReadSmallTextAsync("http://github.com/x", 1024, CancellationToken.None));
         Assert.Empty(handler.Requests);
     }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("", false)]
+    [InlineData("0", false)]
+    [InlineData("false", false)]
+    [InlineData("1", true)]
+    [InlineData(" 1 ", true)]
+    [InlineData("true", true)]
+    [InlineData("YES", true)]
+    public void ShouldSkipUpdatePing_HonorsEnvVar(string? envValue, bool expected)
+    {
+        Assert.Equal(expected, UpdateRules.ShouldSkipUpdatePing(name =>
+            name == UpdateRules.SkipUpdatePingEnvVar ? envValue : null));
+    }
+
+    [Fact]
+    public void PrivacyDisclaimer_MatchesStandardsAndHasNoStaleStateProvinceWording()
+    {
+        var text = UpdateRules.PrivacyDisclaimer;
+        Assert.Equal(
+            "Each update check sends one anonymous request to the BatchMuxer update server. "
+            + "It counts only the country and region the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. "
+            + "Your IP address is never stored, and no identifiers, cookies, or telemetry are used.",
+            text);
+        Assert.Contains("country and region", text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("state/province", text, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("state or province", text, StringComparison.OrdinalIgnoreCase);
+    }
 }

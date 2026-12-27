@@ -1,0 +1,254 @@
+namespace BatchMuxer.Core;
+
+public enum JobStatus
+{
+    Pending,
+    Running,
+    CompletedOk,
+    CompletedWithWarnings,
+    Failed,
+    Canceled,
+}
+
+public enum SeasonJobEventKind
+{
+    Started,
+    Progress,
+    Completed,
+}
+
+/// <summary>Per-job lifecycle update emitted while a season batch runs.</summary>
+public sealed record SeasonJobEvent(
+    int ItemIndex,
+    SeasonJobEventKind Kind,
+    double Percent,
+    JobStatus Status,
+    string OutputPath,
+    MuxIssue? Issue = null);
+
+/// <summary>One entry in the Job Queue table, and the JSON persistence record for warning/error entries.</summary>
+public sealed class JobQueueEntry
+{
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public JobStatus Status { get; set; } = JobStatus.Pending;
+    public string Description { get; set; } = string.Empty;
+    public string Type { get; set; } = "Multiplex job";
+    public double Progress { get; set; }
+    public DateTimeOffset DateAdded { get; set; }
+    public DateTimeOffset? DateStarted { get; set; }
+    public DateTimeOffset? DateEnded { get; set; }
+    public string OutputPath { get; set; } = string.Empty;
+    public string InputPath { get; set; } = string.Empty;
+    public string EpisodeLabel { get; set; } = string.Empty;
+    public int WarningCount { get; set; }
+    public int ErrorCount { get; set; }
+    public string? IssueMessage { get; set; }
+    public string? IssueDetails { get; set; }
+    public int? ExitCode { get; set; }
+}
+
+/// <summary>Aggregated counts and progress percentages shown in the pinned bottom status bar.</summary>
+public sealed record JobQueueSummary(
+    int PendingCount,
+    int RunningCount,
+    int WarningCount,
+    int ErrorCount,
+    double ActiveJobsPercent,
+    double TotalQueuePercent)
+{
+    public bool HasWarnings => WarningCount > 0;
+    public bool HasErrors => ErrorCount > 0;
+    public bool IsRunning => RunningCount > 0;
+}
+
+/// <summary>Pure queue state rules: formatting, persistence filtering, and status-bar progress math.</summary>
+public static class JobQueueLogic
+{
+    public static string FormatDescription(string outputPath)
+    {
+        if (string.IsNullOrWhiteSpace(outputPath))
+        {
+            return "Multiplexing file";
+        }
+
+        var fileName = Path.GetFileName(outputPath);
+        var directory = Path.GetDirectoryName(outputPath);
+        if (string.IsNullOrEmpty(directory))
+        {
+            return $"Multiplexing to file \"{fileName}\"";
+        }
+
+        return $"Multiplexing to file \"{fileName}\" in directory \"{directory}\"";
+    }
+
+    public static string FormatStatus(JobStatus status) => status switch
+    {
+        JobStatus.Pending => "Pending",
+        JobStatus.Running => "Running",
+        JobStatus.CompletedOk => "Completed OK",
+        JobStatus.CompletedWithWarnings => "Completed with warnings",
+        JobStatus.Failed => "Failed",
+        JobStatus.Canceled => "Canceled",
+        _ => status.ToString(),
+    };
+
+    public static bool HasWarning(JobQueueEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return entry.Status == JobStatus.CompletedWithWarnings || entry.WarningCount > 0;
+    }
+
+    public static bool HasError(JobQueueEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return entry.Status == JobStatus.Failed || entry.ErrorCount > 0;
+    }
+
+    /// <summary>
+    /// Successful (Completed OK) and canceled/unfinished jobs clear on app close.
+    /// Only jobs with warnings or errors persist across restarts until manually cleared.
+    /// </summary>
+    public static bool ShouldPersistOnClose(JobQueueEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return HasWarning(entry) || HasError(entry);
+    }
+
+    /// <summary>Returns only the warning/error entries that should be saved to job-queue.json.</summary>
+    public static List<JobQueueEntry> FilterForPersistence(IEnumerable<JobQueueEntry> entries)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        return entries
+            .Where(e => e is not null && ShouldPersistOnClose(e))
+            .Select(CloneNormalized)
+            .ToList();
+    }
+
+    /// <summary>Sanitizes entries loaded from disk, dropping any non-warning/non-error entries.</summary>
+    public static List<JobQueueEntry> NormalizeLoadedEntries(IEnumerable<JobQueueEntry>? entries)
+    {
+        if (entries is null)
+        {
+            return [];
+        }
+
+        return entries
+            .Where(e => e is not null && ShouldPersistOnClose(e))
+            .Select(CloneNormalized)
+            .ToList();
+    }
+
+    public static bool CanClearEntry(JobQueueEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return entry.Status is not (JobStatus.Pending or JobStatus.Running);
+    }
+
+    public static bool IsCompletedOkOrCanceled(JobQueueEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return entry.Status is JobStatus.CompletedOk or JobStatus.Canceled && !ShouldPersistOnClose(entry);
+    }
+
+    /// <summary>
+    /// Computes status bar counts and the two progress bars:
+    /// - <see cref="JobQueueSummary.ActiveJobsPercent"/>: average progress of currently Running jobs (0 when idle).
+    /// - <see cref="JobQueueSummary.TotalQueuePercent"/>: overall progress of the active batch (or queue when running/pending; 0 when idle with no active batch).
+    /// </summary>
+    public static JobQueueSummary ComputeSummary(
+        IEnumerable<JobQueueEntry> entries,
+        IReadOnlySet<string>? activeBatchIds = null)
+    {
+        ArgumentNullException.ThrowIfNull(entries);
+        var list = entries as IReadOnlyList<JobQueueEntry> ?? entries.ToList();
+
+        var pending = 0;
+        var running = 0;
+        var warnings = 0;
+        var errors = 0;
+        double runningSum = 0;
+
+        foreach (var e in list)
+        {
+            switch (e.Status)
+            {
+                case JobStatus.Pending:
+                    pending++;
+                    break;
+                case JobStatus.Running:
+                    running++;
+                    runningSum += Math.Clamp(e.Progress, 0, 100);
+                    break;
+            }
+
+            if (HasWarning(e))
+            {
+                warnings++;
+            }
+
+            if (HasError(e))
+            {
+                errors++;
+            }
+        }
+
+        var activeAvg = running > 0 ? Math.Clamp(runningSum / running, 0, 100) : 0;
+
+        double totalPercent = 0;
+        if (activeBatchIds is { Count: > 0 })
+        {
+            var batchEntries = list.Where(e => activeBatchIds.Contains(e.Id)).ToList();
+            if (batchEntries.Count > 0)
+            {
+                totalPercent = AverageQueueContribution(batchEntries);
+            }
+        }
+        else if (pending > 0 || running > 0)
+        {
+            totalPercent = AverageQueueContribution(list);
+        }
+
+        return new JobQueueSummary(pending, running, warnings, errors, activeAvg, totalPercent);
+    }
+
+    private static double AverageQueueContribution(IReadOnlyList<JobQueueEntry> entries)
+    {
+        if (entries.Count == 0)
+        {
+            return 0;
+        }
+
+        double sum = 0;
+        foreach (var e in entries)
+        {
+            sum += e.Status switch
+            {
+                JobStatus.Pending => 0,
+                JobStatus.Running => Math.Clamp(e.Progress, 0, 100),
+                _ => 100,
+            };
+        }
+
+        return Math.Clamp(sum / entries.Count, 0, 100);
+    }
+
+    private static JobQueueEntry CloneNormalized(JobQueueEntry e) => new()
+    {
+        Id = string.IsNullOrWhiteSpace(e.Id) ? Guid.NewGuid().ToString("N") : e.Id,
+        Status = e.Status,
+        Description = string.IsNullOrWhiteSpace(e.Description) ? FormatDescription(e.OutputPath) : e.Description,
+        Type = string.IsNullOrWhiteSpace(e.Type) ? "Multiplex job" : e.Type,
+        Progress = Math.Clamp(e.Progress, 0, 100),
+        DateAdded = e.DateAdded,
+        DateStarted = e.DateStarted,
+        DateEnded = e.DateEnded,
+        OutputPath = e.OutputPath ?? string.Empty,
+        InputPath = e.InputPath ?? string.Empty,
+        EpisodeLabel = e.EpisodeLabel ?? string.Empty,
+        WarningCount = Math.Max(0, e.WarningCount > 0 ? e.WarningCount : e.Status == JobStatus.CompletedWithWarnings ? 1 : 0),
+        ErrorCount = Math.Max(0, e.ErrorCount > 0 ? e.ErrorCount : e.Status == JobStatus.Failed ? 1 : 0),
+        IssueMessage = e.IssueMessage,
+        IssueDetails = e.IssueDetails,
+        ExitCode = e.ExitCode,
+    };
+}

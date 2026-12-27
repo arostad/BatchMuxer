@@ -12,6 +12,7 @@ App created by [Andy Rostad](https://github.com/arostad).  Released under the [M
 
 - Drop a season folder. Each episode is read from its own release subfolder, and the results go to a `MUXED` subfolder. Source files are never overwritten.
 - Before (yellow) and After (red) panes show every track and what the rules will do to it.
+- **Job Queue & Bottom Status Bar**: track pending, running, completed, warned, and failed mux jobs with optional concurrent muxing (1–4 jobs in **Settings → General**). Successful jobs clear automatically on close while warnings and errors persist across restarts with blinking status-bar indicators until you clear them.
 - Default track rules:
   - Drop non-English subtitles, commentary audio and commentary subtitles, and all attachments.
   - Prefer SRT over HDMV PGS when an SRT of the same kind exists. Keep PGS when no SRT exists.
@@ -24,6 +25,15 @@ App created by [Andy Rostad](https://github.com/arostad).  Released under the [M
 - Output names follow `Show (Year) SxxEyy - tag.mkv`, for example `Seinfeld (1989) S03E01 - 4k.mkv`.
 - Writes `Release Info.txt` in the season output folder, with one input release folder name per line in episode order.
 - System, Light, and Dark theme choice.
+
+## Privacy & Updates
+
+When update checks are enabled, BatchMuxer fetches `version.txt` from `batchmuxer-update-pings.dataspike.workers.dev` (falling back to GitHub Releases if the update server is unreachable):
+
+- It records only a daily count of update checks by **country and region**.
+- IP addresses and user-agent strings are never stored.
+- Cloudflare or GitHub sees your IP address during the connection, as with any web request.
+- You can opt out in the installer, the **About** dialog, or **Settings → General** (or set `BATCHMUXER_SKIP_UPDATE_PING=1` for automated runs).
 
 ## Requirements
 
@@ -39,12 +49,8 @@ dotnet build BatchMuxer.sln -c Release -p:Platform=x64
 dotnet test BatchMuxer.sln -c Release -p:Platform=x64
 ```
 
-## Status
-
-Early scaffold. The rule engine and its tests are in place. Running a full season mux from the UI is not wired up yet.
-
 ## Layout
 
-- `src/BatchMuxer.Core`: probe models, rules, track planner, output naming, `Release Info.txt`, and the `mkvmerge` runner.
+- `src/BatchMuxer.Core`: probe models, rules, track planner, job queue logic, output naming, `Release Info.txt`, updater rules, and the `mkvmerge` runner.
 - `src/BatchMuxer.App`: the WinUI 3 app.
-- `tests/BatchMuxer.Core.Tests`: xUnit tests built on sanitized before/after captures of four episodes.
+- `tests/BatchMuxer.Core.Tests`: xUnit tests.

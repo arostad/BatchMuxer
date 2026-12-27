@@ -141,6 +141,22 @@ public static partial class UpdateRules
     public const string ReleaseBaseUrl = "https://github.com/arostad/BatchMuxer/releases/download/latest/";
     public const string GitHubVersionUrl = ReleaseBaseUrl + "version.txt";
     public const string PortableAssetName = "BatchMuxer-Portable.exe";
+    public const string SkipUpdatePingEnvVar = "BATCHMUXER_SKIP_UPDATE_PING";
+
+    /// <summary>Fleet-standard About dialog privacy disclaimer (Standards.md v0.1.63).</summary>
+    public const string PrivacyDisclaimer =
+        "Each update check sends one anonymous request to the BatchMuxer update server. "
+        + "It counts only the country and region the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. "
+        + "Your IP address is never stored, and no identifiers, cookies, or telemetry are used.";
+
+    /// <summary>Returns true when BATCHMUXER_SKIP_UPDATE_PING=1 (or true/yes), used by automated tests and CI runs.</summary>
+    public static bool ShouldSkipUpdatePing(Func<string, string?>? getEnv = null)
+    {
+        var value = (getEnv ?? Environment.GetEnvironmentVariable)(SkipUpdatePingEnvVar)?.Trim();
+        return string.Equals(value, "1", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(value, "true", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(value, "yes", StringComparison.OrdinalIgnoreCase);
+    }
 
     /// <summary>Inno Setup AppId of the per-user installer; its uninstall key is this plus "_is1".</summary>
     public const string InstallerAppId = "{3307BDB6-8867-4944-BB9A-BB3A950D7F9B}";
@@ -462,3 +478,4 @@ public sealed class UpdateClient : IDisposable
         _ => ex.Message,
     };
 }
+

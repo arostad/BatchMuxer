@@ -33,7 +33,7 @@ public sealed class SeasonMuxResult
     public List<MuxIssue> Issues { get; } = [];
 }
 
-/// <summary>Muxes a season file by file, reporting per-file and overall progress, and supports cancellation.</summary>
+/// <summary>Muxes a season sequentially or concurrently (up to <c>maxConcurrentJobs</c>), reporting per-file and overall progress, and supports cancellation.</summary>
 public sealed class SeasonMuxer
 {
     private readonly MkvMergeRunner _runner;
@@ -43,117 +43,273 @@ public sealed class SeasonMuxer
         _runner = runner;
     }
 
-    public async Task<SeasonMuxResult> RunAsync(
+    public Task<SeasonMuxResult> RunAsync(
         string droppedRoot,
         MuxRuleConfig rules,
         IReadOnlyList<SeasonMuxItem> items,
         IReadOnlySet<string>? alreadyReportedProbeFailures = null,
         IProgress<MuxProgress>? progress = null,
         CancellationToken cancellationToken = default)
+        => RunAsync(droppedRoot, rules, items, alreadyReportedProbeFailures, progress, maxConcurrentJobs: 1, onJobEvent: null, cancellationToken);
+
+    public async Task<SeasonMuxResult> RunAsync(
+        string droppedRoot,
+        MuxRuleConfig rules,
+        IReadOnlyList<SeasonMuxItem> items,
+        IReadOnlySet<string>? alreadyReportedProbeFailures,
+        IProgress<MuxProgress>? progress,
+        int maxConcurrentJobs,
+        Action<SeasonJobEvent>? onJobEvent = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(items);
 
         var total = items.Count;
+        var concurrency = AppSettings.ClampConcurrentJobs(maxConcurrentJobs);
         var done = 0;
         var warned = 0;
         var completed = 0;
         var issues = new List<MuxIssue>();
         var canceled = false;
+        var itemPercents = new double[total];
+        var sync = new object();
 
-        for (var index = 0; index < total; index++)
+        double ComputeOverallLocked()
+        {
+            if (total <= 0)
+            {
+                return 0;
+            }
+
+            double sum = 0;
+            for (var i = 0; i < total; i++)
+            {
+                sum += itemPercents[i];
+            }
+
+            return Math.Clamp(sum / total, 0, 100);
+        }
+
+        void ReportProgress(int fileIndex, string outputName, double filePercent, MuxPhase phase = MuxPhase.Muxing)
+        {
+            int completedSnapshot;
+            double overall;
+            lock (sync)
+            {
+                completedSnapshot = completed;
+                overall = concurrency == 1
+                    ? MuxProgressMath.OverallPercent(completed, filePercent, total)
+                    : ComputeOverallLocked();
+            }
+
+            progress?.Report(new MuxProgress(
+                fileIndex,
+                total,
+                completedSnapshot,
+                outputName,
+                filePercent,
+                overall,
+                phase));
+        }
+
+        using var semaphore = new SemaphoreSlim(concurrency, concurrency);
+        var tasks = new List<Task>(total);
+
+        for (var i = 0; i < total; i++)
         {
             if (cancellationToken.IsCancellationRequested)
             {
-                canceled = true;
+                lock (sync)
+                {
+                    canceled = true;
+                }
+
                 break;
             }
 
+            try
+            {
+                await semaphore.WaitAsync(cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                lock (sync)
+                {
+                    canceled = true;
+                }
+
+                break;
+            }
+
+            var index = i;
             var item = items[index];
             var fileIndex = index + 1;
             var outputName = PlannedOutputName(droppedRoot, rules, item.Source, item.QualityTagOverride);
 
-            void Report(double filePercent, MuxPhase phase = MuxPhase.Muxing) =>
-                progress?.Report(new MuxProgress(
-                    fileIndex,
-                    total,
-                    completed,
-                    outputName,
-                    filePercent,
-                    MuxProgressMath.OverallPercent(completed, filePercent, total),
-                    phase));
-
-            Report(0);
-
-            if (item.Probe is null || item.Source.Season is not int season || item.Source.Episode is not int episode)
+            var task = Task.Run(async () =>
             {
-                var alreadyReported = alreadyReportedProbeFailures?.Contains(item.Source.InputPath) == true;
-                if (!alreadyReported)
+                try
                 {
-                    issues.Add(new MuxIssue
+                    if (cancellationToken.IsCancellationRequested)
                     {
-                        Severity = MuxIssueSeverity.Error,
-                        Stage = MuxIssueStage.Probe,
-                        FilePath = item.Source.InputPath,
-                        EpisodeLabel = item.EpisodeLabel,
-                        Message = item.ProbeError ?? (item.Probe is null
-                            ? "Episode was not read, so it was not muxed."
-                            : "Could not read a season/episode number, so it was not muxed."),
+                        lock (sync)
+                        {
+                            canceled = true;
+                        }
+
+                        return;
+                    }
+
+                    var plannedOutputPath = item.Source.Season is int ps && item.Source.Episode is int pe && !string.IsNullOrWhiteSpace(rules.Naming.ShowName)
+                        ? ReleaseInfoWriter.EpisodeOutputPath(droppedRoot, rules.Naming, ps, pe, item.Source.EpisodeEnd, item.QualityTagOverride)
+                        : outputName;
+
+                    onJobEvent?.Invoke(new SeasonJobEvent(index, SeasonJobEventKind.Started, 0, JobStatus.Running, plannedOutputPath));
+                    ReportProgress(fileIndex, outputName, 0);
+
+                    if (item.Probe is null || item.Source.Season is not int season || item.Source.Episode is not int episode)
+                    {
+                        var issue = new MuxIssue
+                        {
+                            Severity = MuxIssueSeverity.Error,
+                            Stage = MuxIssueStage.Probe,
+                            FilePath = item.Source.InputPath,
+                            EpisodeLabel = item.EpisodeLabel,
+                            Message = item.ProbeError ?? (item.Probe is null
+                                ? "Episode was not read, so it was not muxed."
+                                : "Could not read a season/episode number, so it was not muxed."),
+                        };
+                        var alreadyReported = alreadyReportedProbeFailures?.Contains(item.Source.InputPath) == true;
+                        lock (sync)
+                        {
+                            if (!alreadyReported)
+                            {
+                                issues.Add(issue);
+                            }
+
+                            itemPercents[index] = 100;
+                            completed++;
+                        }
+
+                        onJobEvent?.Invoke(new SeasonJobEvent(index, SeasonJobEventKind.Completed, 100, JobStatus.Failed, plannedOutputPath, issue));
+                        ReportProgress(fileIndex, outputName, 100);
+                        return;
+                    }
+
+                    var output = ReleaseInfoWriter.EpisodeOutputPath(droppedRoot, rules.Naming, season, episode, item.Source.EpisodeEnd, item.QualityTagOverride);
+                    Directory.CreateDirectory(Path.GetDirectoryName(output)!);
+                    var plan = TrackPlanner.Plan(item.Probe, rules, item.Source.InputPath, output);
+                    var fileProgress = new InlineProgress(pct =>
+                    {
+                        lock (sync)
+                        {
+                            itemPercents[index] = pct;
+                        }
+
+                        onJobEvent?.Invoke(new SeasonJobEvent(index, SeasonJobEventKind.Progress, pct, JobStatus.Running, output));
+                        ReportProgress(fileIndex, outputName, pct);
                     });
-                }
 
-                completed++;
-                Report(100);
-                continue;
-            }
-
-            var output = ReleaseInfoWriter.EpisodeOutputPath(droppedRoot, rules.Naming, season, episode, item.Source.EpisodeEnd, item.QualityTagOverride);
-            Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-            var plan = TrackPlanner.Plan(item.Probe, rules, item.Source.InputPath, output);
-            var fileProgress = new InlineProgress(pct => Report(pct));
-            try
-            {
-                var outcome = await _runner.RemuxDetailedAsync(plan.MkvMergeArguments, item.Source.InputPath, item.EpisodeLabel, fileProgress, cancellationToken).ConfigureAwait(false);
-                if (outcome.Canceled)
-                {
-                    canceled = true;
-                    break;
-                }
-
-                if (outcome.Issue is { } issue)
-                {
-                    issues.Add(issue);
-                    if (issue.Severity == MuxIssueSeverity.Warning)
+                    try
                     {
-                        warned++;
-                        done++;
+                        var outcome = await _runner.RemuxDetailedAsync(plan.MkvMergeArguments, item.Source.InputPath, item.EpisodeLabel, fileProgress, cancellationToken).ConfigureAwait(false);
+                        if (outcome.Canceled)
+                        {
+                            double pct;
+                            lock (sync)
+                            {
+                                canceled = true;
+                                pct = itemPercents[index];
+                            }
+
+                            onJobEvent?.Invoke(new SeasonJobEvent(index, SeasonJobEventKind.Completed, pct, JobStatus.Canceled, output));
+                            return;
+                        }
+
+                        JobStatus finalStatus;
+                        MuxIssue? finalIssue = outcome.Issue;
+                        lock (sync)
+                        {
+                            if (outcome.Issue is { } issue)
+                            {
+                                issues.Add(issue);
+                                if (issue.Severity == MuxIssueSeverity.Warning)
+                                {
+                                    warned++;
+                                    done++;
+                                    finalStatus = JobStatus.CompletedWithWarnings;
+                                }
+                                else
+                                {
+                                    finalStatus = JobStatus.Failed;
+                                }
+                            }
+                            else
+                            {
+                                done++;
+                                finalStatus = JobStatus.CompletedOk;
+                            }
+
+                            itemPercents[index] = 100;
+                            completed++;
+                        }
+
+                        onJobEvent?.Invoke(new SeasonJobEvent(index, SeasonJobEventKind.Completed, 100, finalStatus, output, finalIssue));
+                        ReportProgress(fileIndex, outputName, 100);
+                    }
+                    catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+                    {
+                        MkvMergeRunner.DeletePartialOutput(output);
+                        double pct;
+                        lock (sync)
+                        {
+                            canceled = true;
+                            pct = itemPercents[index];
+                        }
+
+                        onJobEvent?.Invoke(new SeasonJobEvent(index, SeasonJobEventKind.Completed, pct, JobStatus.Canceled, output));
+                    }
+                    catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+                    {
+                        var issue = new MuxIssue
+                        {
+                            Severity = MuxIssueSeverity.Error,
+                            Stage = MuxIssueStage.Mux,
+                            FilePath = item.Source.InputPath,
+                            EpisodeLabel = item.EpisodeLabel,
+                            Message = ex.Message,
+                        };
+                        lock (sync)
+                        {
+                            issues.Add(issue);
+                            itemPercents[index] = 100;
+                            completed++;
+                        }
+
+                        onJobEvent?.Invoke(new SeasonJobEvent(index, SeasonJobEventKind.Completed, 100, JobStatus.Failed, output, issue));
+                        ReportProgress(fileIndex, outputName, 100);
                     }
                 }
-                else
+                finally
                 {
-                    done++;
+                    semaphore.Release();
                 }
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                MkvMergeRunner.DeletePartialOutput(output);
-                canceled = true;
-                break;
-            }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
-            {
-                issues.Add(new MuxIssue
-                {
-                    Severity = MuxIssueSeverity.Error,
-                    Stage = MuxIssueStage.Mux,
-                    FilePath = item.Source.InputPath,
-                    EpisodeLabel = item.EpisodeLabel,
-                    Message = ex.Message,
-                });
-            }
+            }, CancellationToken.None);
 
-            completed++;
-            Report(100);
+            if (concurrency == 1)
+            {
+                await task.ConfigureAwait(false);
+            }
+            else
+            {
+                tasks.Add(task);
+            }
+        }
+
+        if (tasks.Count > 0)
+        {
+            await Task.WhenAll(tasks).ConfigureAwait(false);
         }
 
         if (!canceled && !cancellationToken.IsCancellationRequested)

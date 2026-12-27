@@ -35,6 +35,7 @@ UninstallDisplayName=BatchMuxer
 UninstallDisplayIcon={app}\{#AppExe}
 SetupIconFile=..\src\BatchMuxer.App\Assets\BatchMuxer.ico
 LicenseFile=..\LICENSE
+InfoBeforeFile=privacy.txt
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=
 DefaultDirName={localappdata}\Programs\BatchMuxer
@@ -60,6 +61,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
+Name: "updatecheck"; Description: "Check for updates at launch (anonymous country and region count only)"; GroupDescription: "Updates:"; Flags: checkedonce
 
 [Files]
 ; Everything in the publish folder, which CI signs before compiling this installer.
@@ -74,3 +76,42 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,BatchMuxer}"; Flags
 
 [UninstallDelete]
 Type: dirifempty; Name: "{app}"
+
+[Code]
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  SettingsDir, SettingsPath: String;
+  RawBytes: AnsiString;
+  JsonText: String;
+  BracePos: Integer;
+begin
+  if (CurStep = ssPostInstall) and (not WizardIsTaskSelected('updatecheck')) then
+  begin
+    SettingsDir := ExpandConstant('{localappdata}\BatchMuxer');
+    SettingsPath := SettingsDir + '\settings.json';
+    ForceDirectories(SettingsDir);
+    if not FileExists(SettingsPath) then
+    begin
+      SaveStringToFile(SettingsPath, '{"Schema":1,"CheckForUpdatesAtLaunch":false}', False);
+    end
+    else if LoadStringFromFile(SettingsPath, RawBytes) then
+    begin
+      JsonText := String(RawBytes);
+      if Pos('"CheckForUpdatesAtLaunch"', JsonText) > 0 then
+      begin
+        StringChangeEx(JsonText, '"CheckForUpdatesAtLaunch": true', '"CheckForUpdatesAtLaunch": false', True);
+        StringChangeEx(JsonText, '"CheckForUpdatesAtLaunch":true', '"CheckForUpdatesAtLaunch":false', True);
+        SaveStringToFile(SettingsPath, JsonText, False);
+      end
+      else
+      begin
+        BracePos := Pos('{', JsonText);
+        if BracePos > 0 then
+        begin
+          Insert('"CheckForUpdatesAtLaunch":false,', JsonText, BracePos + 1);
+          SaveStringToFile(SettingsPath, JsonText, False);
+        end;
+      end;
+    end;
+  end;
+end;

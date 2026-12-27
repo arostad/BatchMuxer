@@ -97,6 +97,13 @@ public partial class MainWindow : Window
     private readonly ImdbYearLookup _imdb = new();
     private CancellationTokenSource? _imdbCts;
     private bool _applyingLookup;
+    private readonly ObservableCollection<JobQueueRowItem> _jobQueue = [];
+    private readonly HashSet<string> _activeBatchJobIds = [];
+    private readonly DispatcherTimer _blinkTimer = new() { Interval = TimeSpan.FromMilliseconds(650) };
+    private bool _blinkLit = true;
+    private bool _scanning;
+    private bool _onJobQueueTab;
+    private JobQueueSummary _queueSummary = new(0, 0, 0, 0, 0, 0);
 
     public MainWindow()
     {
@@ -105,22 +112,56 @@ public partial class MainWindow : Window
 
         EpisodeList.ItemsSource = _episodes;
         CustomRulesList.ItemsSource = _customRules;
+        JobQueueList.ItemsSource = _jobQueue;
+
+        foreach (var entry in JobQueueStore.Load())
+        {
+            _jobQueue.Add(new JobQueueRowItem(entry));
+        }
+
+        _blinkTimer.Tick += (_, _) =>
+        {
+            _blinkLit = !_blinkLit;
+            ApplyStatusBarBlinkVisuals();
+        };
 
         LoadSettingsIntoUi();
         _loading = false;
         ApplyTheme(_settings.Rules.Theme);
         _issues.Changed += (_, _) => DispatcherQueue.TryEnqueue(UpdateIssueBanner);
+        RefreshQueueUi();
 
         Activated += OnFirstActivated;
-        RootGrid.Loaded += (_, _) => SyncTitleBar();
+        RootGrid.Loaded += (_, _) =>
+        {
+            SyncTitleBar();
+            UpdateTabVisuals();
+            ApplyStatusBarBlinkVisuals();
+            var args = Environment.GetCommandLineArgs().Skip(1).ToArray();
+            if (args.Any(a => string.Equals(a, "--tab=queue", StringComparison.OrdinalIgnoreCase)))
+            {
+                SelectTab(jobQueue: true);
+            }
+            if (args.Any(a => string.Equals(a, "--about", StringComparison.OrdinalIgnoreCase)))
+            {
+                _ = ShowAboutAsync(null);
+            }
+        };
         LoadStartupFolderIfRequested();
 
         RootGrid.ActualThemeChanged += (_, _) =>
         {
             SyncTitleBar();
             UpdateIssueBanner();
+            UpdateTabVisuals();
+            ApplyStatusBarBlinkVisuals();
         };
-        Closed += (_, _) => SaveSettings();
+        Closed += (_, _) =>
+        {
+            _blinkTimer.Stop();
+            SaveSettings();
+            JobQueueStore.Save(_jobQueue.Select(r => r.Entry));
+        };
     }
 
     private MuxRuleConfig Rules => _settings.Rules;
@@ -422,8 +463,7 @@ public partial class MainWindow : Window
         var loaded = false;
 
         _busy = true;
-        Progress.Visibility = Visibility.Visible;
-        Progress.IsIndeterminate = true;
+        SetScanningState(true, "Scanning season folder...");
         _episodes.Clear();
         CompareList.ItemsSource = null;
         SetAfterOutputHeader(null);
@@ -504,8 +544,7 @@ public partial class MainWindow : Window
         }
         finally
         {
-            Progress.IsIndeterminate = false;
-            Progress.Visibility = Visibility.Collapsed;
+            SetScanningState(false, _episodes.Count > 0 ? $"Loaded {_episodes.Count} episode{(_episodes.Count == 1 ? "" : "s")}" : "Ready");
             _busy = false;
         }
 
@@ -721,30 +760,254 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _muxCts;
     private bool _muxing;
 
+    private void SetScanningState(bool scanning, string message)
+    {
+        _scanning = scanning;
+        StatusBarMessageText.Text = message;
+        UpdateActivitySpinner();
+    }
+
+    private void UpdateActivitySpinner()
+    {
+        var active = _scanning || _queueSummary.IsRunning;
+        StatusActivityRing.IsActive = active;
+        StatusActivityRing.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void SelectTab(bool jobQueue)
+    {
+        _onJobQueueTab = jobQueue;
+        MultiplexerView.Visibility = jobQueue ? Visibility.Collapsed : Visibility.Visible;
+        JobQueueView.Visibility = jobQueue ? Visibility.Visible : Visibility.Collapsed;
+        UpdateTabVisuals();
+    }
+
+    private void UpdateTabVisuals()
+    {
+        var accent = LookupBrush("TabActiveIndicatorBrush") ?? new SolidColorBrush(Microsoft.UI.Colors.DodgerBlue);
+        var transparent = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        MultiplexerTabIndicator.Background = _onJobQueueTab ? transparent : accent;
+        JobQueueTabIndicator.Background = _onJobQueueTab ? accent : transparent;
+        MultiplexerTabLabel.FontWeight = _onJobQueueTab ? Microsoft.UI.Text.FontWeights.Normal : Microsoft.UI.Text.FontWeights.SemiBold;
+        MultiplexerTabLabel.Opacity = _onJobQueueTab ? 0.75 : 1.0;
+        JobQueueTabLabel.FontWeight = _onJobQueueTab ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal;
+        JobQueueTabLabel.Opacity = _onJobQueueTab ? 1.0 : 0.75;
+    }
+
+    private void MultiplexerTab_Click(object sender, RoutedEventArgs e) => SelectTab(jobQueue: false);
+
+    private void JobQueueTab_Click(object sender, RoutedEventArgs e) => SelectTab(jobQueue: true);
+
+    private void WarningIndicator_Click(object sender, RoutedEventArgs e)
+    {
+        SelectTab(jobQueue: true);
+        var firstWarning = _jobQueue.FirstOrDefault(r => JobQueueLogic.HasWarning(r.Entry));
+        if (firstWarning is not null)
+        {
+            JobQueueList.SelectedItem = firstWarning;
+            JobQueueList.ScrollIntoView(firstWarning);
+        }
+    }
+
+    private void ErrorIndicator_Click(object sender, RoutedEventArgs e)
+    {
+        SelectTab(jobQueue: true);
+        var firstError = _jobQueue.FirstOrDefault(r => JobQueueLogic.HasError(r.Entry));
+        if (firstError is not null)
+        {
+            JobQueueList.SelectedItem = firstError;
+            JobQueueList.ScrollIntoView(firstError);
+        }
+    }
+
+    private void JobQueueList_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        UpdateSelectedJobDetail();
+        UpdateQueueActionButtons();
+    }
+
+    private void UpdateSelectedJobDetail()
+    {
+        if (JobQueueList.SelectedItem is not JobQueueRowItem row)
+        {
+            JobDetailHeader.Text = "Select a job to inspect its output path, warnings, or errors.";
+            JobDetailPath.Visibility = Visibility.Collapsed;
+            JobDetailMessageScroll.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var entry = row.Entry;
+        var label = string.IsNullOrWhiteSpace(entry.EpisodeLabel) ? string.Empty : $" — {entry.EpisodeLabel}";
+        var exit = entry.ExitCode is int code ? $" (exit code {code})" : string.Empty;
+        JobDetailHeader.Text = $"{row.StatusText}{label}{exit}";
+
+        if (!string.IsNullOrWhiteSpace(entry.OutputPath))
+        {
+            JobDetailPath.Text = $"Output: {entry.OutputPath}";
+            JobDetailPath.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            JobDetailPath.Visibility = Visibility.Collapsed;
+        }
+
+        var details = string.IsNullOrWhiteSpace(entry.IssueDetails) ? entry.IssueMessage : entry.IssueDetails;
+        if (!string.IsNullOrWhiteSpace(entry.IssueMessage) && !string.IsNullOrWhiteSpace(details) && !details.Contains(entry.IssueMessage, StringComparison.Ordinal))
+        {
+            details = entry.IssueMessage + "\n" + details;
+        }
+
+        if (!string.IsNullOrWhiteSpace(details))
+        {
+            JobDetailMessage.Text = details;
+            JobDetailMessageScroll.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            JobDetailMessageScroll.Visibility = Visibility.Collapsed;
+        }
+    }
+
+    private void UpdateQueueActionButtons()
+    {
+        var selected = JobQueueList.SelectedItem as JobQueueRowItem;
+        ClearSelectedJobButton.IsEnabled = selected is not null && JobQueueLogic.CanClearEntry(selected.Entry);
+        ClearCompletedJobsButton.IsEnabled = _jobQueue.Any(r => JobQueueLogic.IsCompletedOkOrCanceled(r.Entry));
+        ClearIssuesJobsButton.IsEnabled = _jobQueue.Any(r => JobQueueLogic.ShouldPersistOnClose(r.Entry));
+        CancelActiveJobsButton.IsEnabled = _muxCts is { IsCancellationRequested: false } && (_queueSummary.PendingCount > 0 || _queueSummary.RunningCount > 0);
+    }
+
+    private void ClearSelectedJob_Click(object sender, RoutedEventArgs e)
+    {
+        if (JobQueueList.SelectedItem is not JobQueueRowItem row || !JobQueueLogic.CanClearEntry(row.Entry))
+        {
+            return;
+        }
+
+        _jobQueue.Remove(row);
+        _activeBatchJobIds.Remove(row.Entry.Id);
+        JobQueueStore.Save(_jobQueue.Select(r => r.Entry));
+        RefreshQueueUi();
+    }
+
+    private void ClearCompletedJobs_Click(object sender, RoutedEventArgs e)
+    {
+        for (var i = _jobQueue.Count - 1; i >= 0; i--)
+        {
+            if (JobQueueLogic.IsCompletedOkOrCanceled(_jobQueue[i].Entry))
+            {
+                _activeBatchJobIds.Remove(_jobQueue[i].Entry.Id);
+                _jobQueue.RemoveAt(i);
+            }
+        }
+
+        RefreshQueueUi();
+    }
+
+    private void ClearIssuesJobs_Click(object sender, RoutedEventArgs e)
+    {
+        for (var i = _jobQueue.Count - 1; i >= 0; i--)
+        {
+            if (JobQueueLogic.ShouldPersistOnClose(_jobQueue[i].Entry))
+            {
+                _activeBatchJobIds.Remove(_jobQueue[i].Entry.Id);
+                _jobQueue.RemoveAt(i);
+            }
+        }
+
+        JobQueueStore.Save(_jobQueue.Select(r => r.Entry));
+        RefreshQueueUi();
+    }
+
+    private void RefreshQueueUi()
+    {
+        var summary = JobQueueLogic.ComputeSummary(_jobQueue.Select(r => r.Entry), _activeBatchJobIds);
+        _queueSummary = summary;
+
+        JobQueueEmptyText.Visibility = _jobQueue.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+
+        StatusJobsText.Text = $"Jobs to execute: {summary.PendingCount} pending, {summary.RunningCount} running";
+        StatusWarningsText.Text = $"{summary.WarningCount} {(summary.WarningCount == 1 ? "warning" : "warnings")}";
+        StatusErrorsText.Text = $"{summary.ErrorCount} {(summary.ErrorCount == 1 ? "error" : "errors")}";
+
+        const double maxFillWidth = 74.0;
+        ActiveProgressFill.Width = Math.Round(Math.Clamp(summary.ActiveJobsPercent, 0, 100) / 100.0 * maxFillWidth);
+        ActiveProgressText.Text = $"{Math.Round(summary.ActiveJobsPercent):0}%";
+        TotalProgressFill.Width = Math.Round(Math.Clamp(summary.TotalQueuePercent, 0, 100) / 100.0 * maxFillWidth);
+        TotalProgressText.Text = $"{Math.Round(summary.TotalQueuePercent):0}%";
+
+        var activeCount = summary.PendingCount + summary.RunningCount;
+        var issueCount = summary.WarningCount + summary.ErrorCount;
+        if (activeCount > 0)
+        {
+            JobQueueTabBadgeText.Text = activeCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            JobQueueTabBadge.Background = LookupBrush("StatusProgressFillBrush") ?? JobQueueTabBadge.Background;
+            JobQueueTabBadge.Visibility = Visibility.Visible;
+        }
+        else if (issueCount > 0)
+        {
+            JobQueueTabBadgeText.Text = issueCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            JobQueueTabBadge.Background = LookupBrush(summary.HasErrors ? "ErrorBlinkOnBrush" : "WarningBlinkOnBrush") ?? JobQueueTabBadge.Background;
+            JobQueueTabBadge.Visibility = Visibility.Visible;
+        }
+        else
+        {
+            JobQueueTabBadge.Visibility = Visibility.Collapsed;
+        }
+
+        if (summary.HasWarnings || summary.HasErrors)
+        {
+            if (!_blinkTimer.IsEnabled)
+            {
+                _blinkLit = true;
+                _blinkTimer.Start();
+            }
+        }
+        else
+        {
+            _blinkTimer.Stop();
+            _blinkLit = true;
+        }
+
+        ApplyStatusBarBlinkVisuals();
+        UpdateActivitySpinner();
+        UpdateQueueActionButtons();
+        UpdateSelectedJobDetail();
+    }
+
+    private void ApplyStatusBarBlinkVisuals()
+    {
+        var idle = LookupBrush("IdleStatusIconBrush") ?? new SolidColorBrush(Microsoft.UI.Colors.Gray);
+
+        if (_queueSummary.HasWarnings)
+        {
+            WarningTrianglePath.Fill = LookupBrush(_blinkLit ? "WarningBlinkOnBrush" : "WarningBlinkOffBrush") ?? idle;
+            WarningTriangleBang.Foreground = new SolidColorBrush(_blinkLit ? Microsoft.UI.ColorHelper.FromArgb(255, 30, 30, 30) : Microsoft.UI.Colors.White);
+        }
+        else
+        {
+            WarningTrianglePath.Fill = idle;
+            WarningTriangleBang.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
+        }
+
+        if (_queueSummary.HasErrors)
+        {
+            ErrorSquareBadge.Background = LookupBrush(_blinkLit ? "ErrorBlinkOnBrush" : "ErrorBlinkOffBrush") ?? idle;
+        }
+        else
+        {
+            ErrorSquareBadge.Background = idle;
+        }
+    }
+
     private void CancelMux_Click(object sender, RoutedEventArgs e)
     {
         if (_muxCts is { IsCancellationRequested: false })
         {
-            CancelMuxButton.IsEnabled = false;
-            MuxSummaryText.Text = "Canceling...";
-            MuxSummaryText.Visibility = Visibility.Visible;
+            CancelActiveJobsButton.IsEnabled = false;
+            StatusBarMessageText.Text = "Canceling active mux jobs...";
             _muxCts.Cancel();
         }
-    }
-
-    private void ApplyMuxProgress(MuxProgress p)
-    {
-        var currentName = string.IsNullOrEmpty(p.CurrentOutputFileName) ? string.Empty : " " + p.CurrentOutputFileName;
-        CurrentFileText.Text = p.Phase == MuxPhase.Muxing
-            ? $"Current file:{currentName}"
-            : p.Phase == MuxPhase.WritingReleaseInfo ? "Writing Release Info.txt" : CurrentFileText.Text;
-        CurrentFilePercentText.Text = $"{Math.Round(p.CurrentFilePercent):0}%";
-        CurrentFileProgress.Value = p.CurrentFilePercent;
-
-        var shown = p.Phase == MuxPhase.Muxing ? p.FileIndex : p.CompletedFiles;
-        TotalFilesText.Text = $"Total: {shown} of {p.TotalFiles} files";
-        TotalPercentText.Text = $"{Math.Round(p.OverallPercent):0}%";
-        TotalProgress.Value = p.OverallPercent;
     }
 
     private async void MuxSeason_Click(object sender, RoutedEventArgs e)
@@ -777,13 +1040,6 @@ public partial class MainWindow : Window
         _busy = true;
         _muxing = true;
         MuxButton.IsEnabled = false;
-        Progress.Visibility = Visibility.Collapsed;
-        MuxProgressPanel.Visibility = Visibility.Visible;
-        MuxSummaryText.Visibility = Visibility.Collapsed;
-        CancelMuxButton.Visibility = Visibility.Visible;
-        CancelMuxButton.IsEnabled = true;
-        ApplyMuxProgress(new MuxProgress(0, _episodes.Count, 0, string.Empty, 0, 0, MuxPhase.Muxing));
-        CurrentFileText.Text = "Current file:";
 
         var cts = new CancellationTokenSource();
         _muxCts = cts;
@@ -796,29 +1052,140 @@ public partial class MainWindow : Window
             ProbeError = i.Error,
             QualityTagOverride = EffectiveQualityTag(i),
         }).ToList();
+
+        var batchRows = new List<JobQueueRowItem>(items.Count);
+        _activeBatchJobIds.Clear();
+        var addedAt = DateTimeOffset.Now;
+        foreach (var item in items)
+        {
+            var plannedOutput = item.Source.Season is int s && item.Source.Episode is int ep
+                ? ReleaseInfoWriter.EpisodeOutputPath(scan.DroppedRoot, Rules.Naming, s, ep, item.Source.EpisodeEnd, item.QualityTagOverride)
+                : SeasonMuxer.PlannedOutputName(scan.DroppedRoot, Rules, item.Source, item.QualityTagOverride);
+            var entry = new JobQueueEntry
+            {
+                Status = JobStatus.Pending,
+                Description = JobQueueLogic.FormatDescription(plannedOutput),
+                Type = "Multiplex job",
+                Progress = 0,
+                DateAdded = addedAt,
+                OutputPath = plannedOutput,
+                InputPath = item.Source.InputPath,
+                EpisodeLabel = item.EpisodeLabel,
+            };
+            var row = new JobQueueRowItem(entry);
+            batchRows.Add(row);
+            _activeBatchJobIds.Add(entry.Id);
+            _jobQueue.Add(row);
+        }
+
+        StatusBarMessageText.Text = $"Muxing {items.Count} file{(items.Count == 1 ? "" : "s")}...";
+        RefreshQueueUi();
+
         var reportedProbeFailures = _issues.UnacknowledgedIssues
             .Where(i => i.Stage == MuxIssueStage.Probe)
             .Select(i => i.FilePath)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var progress = new Progress<MuxProgress>(ApplyMuxProgress);
+
+        void HandleJobEvent(SeasonJobEvent ev)
+        {
+            if (ev.ItemIndex < 0 || ev.ItemIndex >= batchRows.Count)
+            {
+                return;
+            }
+
+            DispatcherQueue.TryEnqueue(() =>
+            {
+                var row = batchRows[ev.ItemIndex];
+                var entry = row.Entry;
+                switch (ev.Kind)
+                {
+                    case SeasonJobEventKind.Started:
+                        entry.Status = JobStatus.Running;
+                        entry.DateStarted = DateTimeOffset.Now;
+                        entry.Progress = 0;
+                        if (!string.IsNullOrWhiteSpace(ev.OutputPath))
+                        {
+                            entry.OutputPath = ev.OutputPath;
+                            entry.Description = JobQueueLogic.FormatDescription(ev.OutputPath);
+                        }
+                        break;
+                    case SeasonJobEventKind.Progress:
+                        entry.Status = JobStatus.Running;
+                        entry.Progress = ev.Percent;
+                        break;
+                    case SeasonJobEventKind.Completed:
+                        entry.Status = ev.Status;
+                        entry.Progress = ev.Percent;
+                        entry.DateEnded = DateTimeOffset.Now;
+                        if (ev.Issue is { } issue)
+                        {
+                            if (issue.Severity == MuxIssueSeverity.Warning)
+                            {
+                                entry.WarningCount = Math.Max(1, entry.WarningCount);
+                            }
+                            else
+                            {
+                                entry.ErrorCount = Math.Max(1, entry.ErrorCount);
+                            }
+
+                            entry.IssueMessage = issue.Message;
+                            entry.IssueDetails = issue.Details;
+                            entry.ExitCode = issue.ExitCode;
+                        }
+
+                        if (JobQueueLogic.ShouldPersistOnClose(entry))
+                        {
+                            JobQueueStore.Save(_jobQueue.Select(r => r.Entry));
+                        }
+                        break;
+                }
+
+                row.NotifyChanged();
+                RefreshQueueUi();
+            });
+        }
+
+        var progress = new Progress<MuxProgress>(p =>
+        {
+            if (p.Phase == MuxPhase.WritingReleaseInfo)
+            {
+                StatusBarMessageText.Text = "Writing Release Info.txt...";
+            }
+        });
         var muxer = new SeasonMuxer(new MkvMergeRunner(_settings.MkvMergePathOverride));
+        var maxConcurrent = AppSettings.ClampConcurrentJobs(_settings.MaxConcurrentJobs);
 
         SeasonMuxResult result;
         try
         {
-            result = await Task.Run(() => muxer.RunAsync(scan.DroppedRoot, Rules, items, reportedProbeFailures, progress, cts.Token));
+            result = await Task.Run(() => muxer.RunAsync(scan.DroppedRoot, Rules, items, reportedProbeFailures, progress, maxConcurrent, HandleJobEvent, cts.Token));
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
         {
             result = new SeasonMuxResult { TotalFiles = items.Count };
-            result.Issues.Add(new MuxIssue
+            var issue = new MuxIssue
             {
                 Severity = MuxIssueSeverity.Error,
                 Stage = MuxIssueStage.Mux,
                 FilePath = scan.DroppedRoot,
                 EpisodeLabel = string.Empty,
                 Message = ex.Message,
-            });
+            };
+            result.Issues.Add(issue);
+            var errEntry = new JobQueueEntry
+            {
+                Status = JobStatus.Failed,
+                Description = $"Multiplexing season in \"{scan.DroppedRoot}\"",
+                Type = "Multiplex job",
+                Progress = 100,
+                DateAdded = addedAt,
+                DateStarted = addedAt,
+                DateEnded = DateTimeOffset.Now,
+                OutputPath = scan.DroppedRoot,
+                ErrorCount = 1,
+                IssueMessage = ex.Message,
+            };
+            _jobQueue.Add(new JobQueueRowItem(errEntry));
         }
         finally
         {
@@ -826,53 +1193,60 @@ public partial class MainWindow : Window
             cts.Dispose();
             _muxing = false;
             _busy = false;
-            CancelMuxButton.Visibility = Visibility.Collapsed;
             MuxButton.IsEnabled = _episodes.Any(i => i.Probe is not null);
         }
 
         if (result.Canceled)
         {
-            MuxSummaryText.Text = $"Canceled. Muxed {result.Done} of {result.TotalFiles} files; the unfinished file was deleted.";
+            foreach (var row in batchRows)
+            {
+                if (row.Entry.Status == JobStatus.Pending)
+                {
+                    row.Entry.Status = JobStatus.Canceled;
+                    row.NotifyChanged();
+                }
+            }
+        }
+
+        JobQueueStore.Save(_jobQueue.Select(r => r.Entry));
+        RefreshQueueUi();
+
+        string summaryText;
+        if (result.Canceled)
+        {
+            summaryText = $"Canceled. Muxed {result.Done} of {result.TotalFiles} files; unfinished output was deleted.";
         }
         else
         {
-            MuxSummaryText.Text = $"Done. Muxed {result.Done} of {result.TotalFiles} files."
+            summaryText = $"Done. Muxed {result.Done} of {result.TotalFiles} files."
                 + (result.Warned > 0 ? $" {result.Warned} finished with warnings." : string.Empty)
                 + (result.Issues.Count > result.Warned ? $" {result.Issues.Count - result.Warned} failed." : string.Empty);
         }
 
-        MuxSummaryText.Visibility = Visibility.Visible;
-        _ = HideMuxSummaryLaterAsync();
+        StatusBarMessageText.Text = summaryText;
 
         if (result.Canceled)
         {
             return;
         }
 
-        if (result.Issues.Count == 0 && _issues.HasUnacknowledgedIssues)
-        {
-            // Earlier probe errors are still waiting for acknowledgement; keep the pinned banner as the result.
-            return;
-        }
-
         if (result.Issues.Count > 0)
         {
-            // The pinned banner and the notification replace the summary dialog; the banner stays until acknowledged.
-            ReportIssues(result.Issues, "mux");
+            var errors = result.Issues.Count(i => i.Severity == MuxIssueSeverity.Error);
+            var warnings = result.Issues.Count - errors;
+            var episodes = result.Issues.Select(i => i.FilePath).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            var title = errors > 0 ? "BatchMuxer: mux finished with errors" : "BatchMuxer: mux finished with warnings";
+            var body = $"{episodes} episode{(episodes == 1 ? "" : "s")}: {errors} error{(errors == 1 ? "" : "s")}, {warnings} warning{(warnings == 1 ? "" : "s")}. Open the Job Queue tab to review.";
+            DesktopNotifier.Show(title, body);
             return;
         }
 
-        await ShowMessageAsync("MUX Files", MuxSummaryText.Text.Replace("Done. ", string.Empty));
-    }
-
-    /// <summary>Leaves the finished/canceled summary visible for a few seconds, then hides the progress panel.</summary>
-    private async Task HideMuxSummaryLaterAsync()
-    {
-        await Task.Delay(TimeSpan.FromSeconds(8));
-        if (!_muxing)
+        if (_issues.HasUnacknowledgedIssues)
         {
-            MuxProgressPanel.Visibility = Visibility.Collapsed;
+            return;
         }
+
+        await ShowMessageAsync("MUX Files", summaryText.Replace("Done. ", string.Empty));
     }
 
     private void ReportIssues(IReadOnlyList<MuxIssue> issues, string stage)
@@ -1026,7 +1400,7 @@ public partial class MainWindow : Window
             }
         }
 
-        if (!_settings.CheckForUpdatesAtLaunch)
+        if (!_settings.CheckForUpdatesAtLaunch || UpdateRules.ShouldSkipUpdatePing())
         {
             return;
         }
@@ -1260,3 +1634,6 @@ public partial class MainWindow : Window
         }
     }
 }
+
+
+

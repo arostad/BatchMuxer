@@ -21,6 +21,7 @@ public sealed class SettingsDraft
     public required MuxRuleConfig Rules { get; init; }
     public string? DefaultOutputFolder { get; set; }
     public bool CheckForUpdatesAtLaunch { get; set; }
+    public int MaxConcurrentJobs { get; set; } = 1;
     public string? MkvMergePathOverride { get; set; }
 
     public static SettingsDraft From(AppSettings settings) => new()
@@ -28,6 +29,7 @@ public sealed class SettingsDraft
         Rules = CloneRules(settings.Rules),
         DefaultOutputFolder = settings.DefaultOutputFolder,
         CheckForUpdatesAtLaunch = settings.CheckForUpdatesAtLaunch,
+        MaxConcurrentJobs = AppSettings.ClampConcurrentJobs(settings.MaxConcurrentJobs),
         MkvMergePathOverride = settings.MkvMergePathOverride,
     };
 
@@ -54,6 +56,7 @@ public sealed class SettingsDraft
         target.SetSdhHearingImpairedFlag = src.SetSdhHearingImpairedFlag;
         settings.DefaultOutputFolder = DefaultOutputFolder;
         settings.CheckForUpdatesAtLaunch = CheckForUpdatesAtLaunch;
+        settings.MaxConcurrentJobs = AppSettings.ClampConcurrentJobs(MaxConcurrentJobs);
         settings.MkvMergePathOverride = MkvMergePathOverride;
         settings.Rules.MkvMergePath = MkvMergePathOverride;
     }
@@ -96,6 +99,7 @@ public sealed class SettingsDialog
     private readonly ComboBox _theme = new() { Header = "Theme", MinWidth = 160, HorizontalAlignment = HorizontalAlignment.Left };
     private readonly TextBox _defaultOutput = new() { Header = "Default output folder", PlaceholderText = @"Default: <season folder>\MUXED" };
     private readonly CheckBox _updates = new() { Content = "Check for updates at launch" };
+    private readonly ComboBox _concurrentJobs = new() { Header = "Concurrent mux jobs", MinWidth = 180, HorizontalAlignment = HorizontalAlignment.Left };
 
     // Rules
     private readonly TextBox _preferred = new() { Header = "Preferred language(s) for subtitles", PlaceholderText = "eng" };
@@ -252,6 +256,16 @@ public sealed class SettingsDialog
             TextWrapping = TextWrapping.Wrap,
             Opacity = 0.8,
         }));
+        foreach (var opt in new[] { "1 (sequential)", "2", "3", "4" })
+        {
+            _concurrentJobs.Items.Add(new ComboBoxItem { Content = opt });
+        }
+        panel.Children.Add(Card(_concurrentJobs, new TextBlock
+        {
+            Text = "Number of episodes to mux at the same time (1\u20134).",
+            TextWrapping = TextWrapping.Wrap,
+            Opacity = 0.8,
+        }));
         panel.Children.Add(Card(_updates));
         return panel;
     }
@@ -404,6 +418,7 @@ public sealed class SettingsDialog
         _theme.SelectedIndex = (int)_draft.Rules.Theme;
         _defaultOutput.Text = _draft.DefaultOutputFolder ?? string.Empty;
         _updates.IsChecked = _draft.CheckForUpdatesAtLaunch;
+        _concurrentJobs.SelectedIndex = AppSettings.ClampConcurrentJobs(_draft.MaxConcurrentJobs) - 1;
         LoadRulesIntoControls();
     }
 
@@ -440,6 +455,10 @@ public sealed class SettingsDialog
         var output = _defaultOutput.Text.Trim().Trim('"');
         _draft.DefaultOutputFolder = output.Length == 0 ? null : output;
         _draft.CheckForUpdatesAtLaunch = _updates.IsChecked == true;
+        if (_concurrentJobs.SelectedIndex >= 0)
+        {
+            _draft.MaxConcurrentJobs = AppSettings.ClampConcurrentJobs(_concurrentJobs.SelectedIndex + 1);
+        }
 
         var preferred = _preferred.Text.Trim();
         r.PreferredLanguages = preferred.Length == 0 ? "eng" : preferred;
@@ -496,3 +515,4 @@ public sealed class SettingsDialog
         return file?.Path;
     }
 }
+
