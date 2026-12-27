@@ -1,0 +1,492 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace BatchMuxer.Core;
+
+public enum TrackStatus
+{
+    Kept,
+    Dropped,
+}
+
+[Flags]
+public enum TrackChange
+{
+    None = 0,
+    Renamed = 1,
+    Reordered = 2,
+    FlagChanged = 4,
+    LanguageChanged = 8,
+}
+
+public enum SubtitleCategory
+{
+    None,
+    Forced,
+    Standard,
+    Sdh,
+    Custom,
+}
+
+/// <summary>One row in the Before or After pane.</summary>
+public sealed class PlannedTrack
+{
+    public int SourceId { get; init; }
+    public string Type { get; init; } = string.Empty;
+    public string Codec { get; init; } = string.Empty;
+    public string Language { get; init; } = "und";
+    public string? Name { get; init; }
+    public bool Default { get; init; }
+    public bool Forced { get; init; }
+    public bool HearingImpaired { get; init; }
+    public bool Commentary { get; init; }
+    public bool Original { get; init; }
+    public int? AudioChannels { get; init; }
+    public TrackStatus Status { get; init; }
+    public TrackChange Changes { get; init; }
+    public SubtitleCategory Category { get; init; }
+    public string? DropReason { get; init; }
+
+    /// <summary>Position in the output, or -1 when dropped.</summary>
+    public int OutputIndex { get; init; } = -1;
+
+    public string FlagsText
+    {
+        get
+        {
+            var flags = new List<string>(5);
+            if (Default) flags.Add("default");
+            if (Forced) flags.Add("forced");
+            if (HearingImpaired) flags.Add("SDH");
+            if (Commentary) flags.Add("commentary");
+            if (Original) flags.Add("original");
+            return string.Join(", ", flags);
+        }
+    }
+
+    public string StatusText
+    {
+        get
+        {
+            if (Status == TrackStatus.Dropped)
+            {
+                return DropReason is null ? "Dropped" : $"Dropped: {DropReason}";
+            }
+
+            if (Changes == TrackChange.None)
+            {
+                return "Kept";
+            }
+
+            var parts = new List<string>(4);
+            if (Changes.HasFlag(TrackChange.Renamed)) parts.Add("Renamed");
+            if (Changes.HasFlag(TrackChange.Reordered)) parts.Add("Reordered");
+            if (Changes.HasFlag(TrackChange.LanguageChanged)) parts.Add("Language");
+            if (Changes.HasFlag(TrackChange.FlagChanged)) parts.Add("Flags");
+            return "Kept, " + string.Join(", ", parts);
+        }
+    }
+}
+
+public sealed class EpisodeMuxPlan
+{
+    public required string InputPath { get; init; }
+    public string? OutputPath { get; init; }
+    public required IReadOnlyList<PlannedTrack> Before { get; init; }
+    public required IReadOnlyList<PlannedTrack> After { get; init; }
+    public int AttachmentsBefore { get; init; }
+    public int AttachmentsAfter { get; init; }
+    public int ChapterEntriesBefore { get; init; }
+    public bool ChaptersIncluded { get; init; }
+    public int GlobalTagGroupsBefore { get; init; }
+    public string? TitleBefore { get; init; }
+    public bool TitleCleared { get; init; }
+
+    /// <summary>
+    /// True when nothing is dropped or reordered and only header fields change, so a header edit
+    /// (for example mkvpropedit) could do the job without rewriting the file.
+    /// </summary>
+    public bool CanUseHeaderEditFastPath { get; init; }
+
+    public required IReadOnlyList<string> MkvMergeArguments { get; init; }
+}
+
+public static class TrackPlanner
+{
+    private static readonly TimeSpan RegexTimeout = TimeSpan.FromSeconds(1);
+
+    public static EpisodeMuxPlan Plan(MkvIdentification source, MuxRuleConfig config, string inputPath, string? outputPath = null)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(config);
+
+        var forced = new Regex(config.ForcedSubtitleRegex, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout);
+        var sdh = new Regex(config.SdhSubtitleRegex, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout);
+        var commentary = new Regex(config.CommentaryNameRegex, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout);
+
+        var decisions = new Dictionary<int, Decision>();
+        var keptAudio = new List<MkvTrack>();
+        var keptVideo = new List<MkvTrack>();
+        var subs = new List<(MkvTrack Track, SubtitleCategory Category, CustomTrackRule? Rule)>();
+
+        foreach (var track in source.Tracks)
+        {
+            if (track.IsVideo)
+            {
+                keptVideo.Add(track);
+            }
+            else if (track.IsAudio)
+            {
+                if (config.DropCommentaryTracks && IsCommentary(track, commentary))
+                {
+                    decisions[track.Id] = Decision.Drop("commentary");
+                }
+                else
+                {
+                    keptAudio.Add(track);
+                }
+            }
+            else if (track.IsSubtitle)
+            {
+                var rule = MatchCustom(track, config);
+                if (config.DropCommentaryTracks && rule is null && IsCommentary(track, commentary))
+                {
+                    decisions[track.Id] = Decision.Drop("commentary");
+                    continue;
+                }
+
+                if (config.DropNonEnglishSubtitles && rule is null && !LanguageCodes.IsEnglish(track.Properties.Language, track.Properties.LanguageIetf))
+                {
+                    decisions[track.Id] = Decision.Drop("non-English");
+                    continue;
+                }
+
+                subs.Add((track, Classify(track, rule, forced, sdh), rule));
+            }
+        }
+
+        if (config.PreferSrtOverPgs)
+        {
+            foreach (var group in subs.GroupBy(s => (s.Category, Rule: s.Rule?.NamePattern ?? string.Empty)))
+            {
+                if (!group.Any(s => IsSrt(s.Track)))
+                {
+                    continue;
+                }
+
+                foreach (var s in group.Where(s => IsPgs(s.Track)))
+                {
+                    decisions[s.Track.Id] = Decision.Drop("PGS, SRT available");
+                }
+            }
+        }
+
+        var keptSubs = subs
+            .Where(s => !decisions.ContainsKey(s.Track.Id))
+            .OrderBy(s => CategoryOrder(s.Category))
+            .ThenBy(s => s.Track.Id)
+            .ToList();
+
+        var ordered = new List<MkvTrack>();
+        ordered.AddRange(keptVideo);
+        ordered.AddRange(keptAudio);
+        ordered.AddRange(keptSubs.Select(s => s.Track));
+
+        var firstAudioLanguage = keptAudio.Count > 0
+            ? LanguageCodes.Normalize(keptAudio[0].Properties.LanguageIetf ?? keptAudio[0].Properties.Language)
+            : "und";
+        string? originalLanguage = config.OriginalLanguageMode switch
+        {
+            OriginalLanguageMode.AutoFromFirstAudio => firstAudioLanguage,
+            OriginalLanguageMode.Manual => LanguageCodes.Normalize(config.ManualOriginalLanguage),
+            _ => null,
+        };
+
+        var categoryById = keptSubs.ToDictionary(s => s.Track.Id, s => s.Category);
+        var sourceOrderKept = source.Tracks.Where(t => ordered.Contains(t)).Select(t => t.Id).ToList();
+
+        var after = new List<PlannedTrack>();
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            var t = ordered[i];
+            var p = t.Properties;
+            var category = categoryById.GetValueOrDefault(t.Id, SubtitleCategory.None);
+            var language = LanguageCodes.Normalize(p.LanguageIetf ?? p.Language);
+            var name = string.IsNullOrEmpty(p.TrackName) ? null : p.TrackName;
+            var forcedFlag = p.ForcedTrack ?? false;
+            var hi = p.FlagHearingImpaired ?? false;
+
+            if (t.IsVideo && LanguageCodes.IsUndefined(p.Language) && LanguageCodes.IsUndefined(p.LanguageIetf))
+            {
+                language = LanguageCodes.Normalize(config.VideoDefaultLanguage);
+            }
+
+            if (t.IsSubtitle)
+            {
+                switch (category)
+                {
+                    case SubtitleCategory.Forced:
+                        forcedFlag = true;
+                        break;
+                    case SubtitleCategory.Standard:
+                        name = null;
+                        forcedFlag = false;
+                        break;
+                    case SubtitleCategory.Sdh:
+                        name = "SDH";
+                        hi = true;
+                        forcedFlag = false;
+                        break;
+                    case SubtitleCategory.Custom:
+                        break;
+                }
+            }
+
+            var original = false;
+            if (!t.IsVideo && originalLanguage is not null && originalLanguage != "und")
+            {
+                original = LanguageCodes.SameLanguage(language, originalLanguage);
+            }
+
+            var changes = TrackChange.None;
+            var sourceName = string.IsNullOrEmpty(p.TrackName) ? null : p.TrackName;
+            if (!string.Equals(sourceName, name, StringComparison.Ordinal)) changes |= TrackChange.Renamed;
+            if (language != LanguageCodes.Normalize(p.LanguageIetf ?? p.Language)) changes |= TrackChange.LanguageChanged;
+            if (forcedFlag != (p.ForcedTrack ?? false) || hi != (p.FlagHearingImpaired ?? false) || original != (p.FlagOriginal ?? false)) changes |= TrackChange.FlagChanged;
+            if (sourceOrderKept.IndexOf(t.Id) != i) changes |= TrackChange.Reordered;
+
+            after.Add(new PlannedTrack
+            {
+                SourceId = t.Id,
+                Type = t.Type,
+                Codec = t.Codec ?? string.Empty,
+                Language = language,
+                Name = name,
+                Default = p.DefaultTrack ?? false,
+                Forced = forcedFlag,
+                HearingImpaired = hi,
+                Commentary = p.FlagCommentary ?? false,
+                Original = original,
+                AudioChannels = p.AudioChannels,
+                Status = TrackStatus.Kept,
+                Changes = changes,
+                Category = category,
+                OutputIndex = i,
+            });
+        }
+
+        var before = source.Tracks.Select(t =>
+        {
+            var p = t.Properties;
+            var dropped = decisions.TryGetValue(t.Id, out var d);
+            var planned = after.FirstOrDefault(a => a.SourceId == t.Id);
+            return new PlannedTrack
+            {
+                SourceId = t.Id,
+                Type = t.Type,
+                Codec = t.Codec ?? string.Empty,
+                Language = LanguageCodes.Normalize(p.LanguageIetf ?? p.Language),
+                Name = string.IsNullOrEmpty(p.TrackName) ? null : p.TrackName,
+                Default = p.DefaultTrack ?? false,
+                Forced = p.ForcedTrack ?? false,
+                HearingImpaired = p.FlagHearingImpaired ?? false,
+                Commentary = p.FlagCommentary ?? false,
+                Original = p.FlagOriginal ?? false,
+                AudioChannels = p.AudioChannels,
+                Status = dropped ? TrackStatus.Dropped : TrackStatus.Kept,
+                Changes = planned?.Changes ?? TrackChange.None,
+                Category = planned?.Category ?? SubtitleCategory.None,
+                DropReason = dropped ? d!.Reason : null,
+                OutputIndex = planned?.OutputIndex ?? -1,
+            };
+        }).ToList();
+
+        var attachmentsAfter = config.DropAllAttachments ? 0 : source.Attachments.Count;
+        var chaptersIncluded = config.IncludeChapters && source.ChapterEntries > 0;
+        var reordered = after.Any(a => a.Changes.HasFlag(TrackChange.Reordered));
+        var fastPath = after.Count == source.Tracks.Count
+            && !reordered
+            && attachmentsAfter == source.Attachments.Count
+            && (config.IncludeChapters || source.ChapterEntries == 0);
+
+        return new EpisodeMuxPlan
+        {
+            InputPath = inputPath,
+            OutputPath = outputPath,
+            Before = before,
+            After = after,
+            AttachmentsBefore = source.Attachments.Count,
+            AttachmentsAfter = attachmentsAfter,
+            ChapterEntriesBefore = source.ChapterEntries,
+            ChaptersIncluded = chaptersIncluded,
+            GlobalTagGroupsBefore = source.GlobalTags.Count,
+            TitleBefore = source.Container?.Properties.Title,
+            TitleCleared = config.ClearContainerTitle,
+            CanUseHeaderEditFastPath = fastPath,
+            MkvMergeArguments = BuildArguments(source, config, after, ordered, inputPath, outputPath),
+        };
+    }
+
+    private static List<string> BuildArguments(MkvIdentification source, MuxRuleConfig config, List<PlannedTrack> after, List<MkvTrack> ordered, string inputPath, string? outputPath)
+    {
+        var args = new List<string> { "--gui-mode" };
+        if (outputPath is not null)
+        {
+            args.Add("--output");
+            args.Add(outputPath);
+        }
+
+        if (config.ClearContainerTitle)
+        {
+            args.Add("--title");
+            args.Add(string.Empty);
+        }
+
+        // Global tags are never included.
+        args.Add("--no-global-tags");
+        args.Add("--no-track-tags");
+
+        if (config.DropAllAttachments)
+        {
+            args.Add("--no-attachments");
+        }
+
+        if (!config.IncludeChapters)
+        {
+            args.Add("--no-chapters");
+        }
+
+        AddSelection(args, "--video-tracks", ordered.Where(t => t.IsVideo), source.Tracks.Any(t => t.IsVideo));
+        AddSelection(args, "--audio-tracks", ordered.Where(t => t.IsAudio), source.Tracks.Any(t => t.IsAudio));
+        AddSelection(args, "--subtitle-tracks", ordered.Where(t => t.IsSubtitle), source.Tracks.Any(t => t.IsSubtitle));
+
+        if (ordered.Count > 0)
+        {
+            args.Add("--track-order");
+            args.Add(string.Join(",", ordered.Select(t => "0:" + t.Id.ToString(CultureInfo.InvariantCulture))));
+        }
+
+        foreach (var a in after)
+        {
+            var id = a.SourceId.ToString(CultureInfo.InvariantCulture);
+            var src = source.Tracks.First(t => t.Id == a.SourceId).Properties;
+
+            if (a.Language != LanguageCodes.Normalize(src.LanguageIetf ?? src.Language) || (a.Type == "video" && LanguageCodes.IsUndefined(src.Language)))
+            {
+                args.Add("--language");
+                args.Add($"{id}:{a.Language}");
+            }
+
+            var srcName = string.IsNullOrEmpty(src.TrackName) ? null : src.TrackName;
+            if (!string.Equals(srcName, a.Name, StringComparison.Ordinal))
+            {
+                args.Add("--track-name");
+                args.Add($"{id}:{a.Name ?? string.Empty}");
+            }
+
+            if (a.Type == "subtitles")
+            {
+                if (a.Forced != (src.ForcedTrack ?? false))
+                {
+                    args.Add("--forced-display-flag");
+                    args.Add($"{id}:{(a.Forced ? "yes" : "no")}");
+                }
+
+                if (a.HearingImpaired != (src.FlagHearingImpaired ?? false))
+                {
+                    args.Add("--hearing-impaired-flag");
+                    args.Add($"{id}:{(a.HearingImpaired ? "yes" : "no")}");
+                }
+            }
+
+            if (a.Type != "video" || (src.FlagOriginal ?? false))
+            {
+                args.Add("--original-flag");
+                args.Add($"{id}:{(a.Original ? "yes" : "no")}");
+            }
+        }
+
+        args.Add(inputPath);
+        return args;
+    }
+
+    private static void AddSelection(List<string> args, string option, IEnumerable<MkvTrack> kept, bool anyInSource)
+    {
+        if (!anyInSource)
+        {
+            return;
+        }
+
+        var ids = kept.Select(t => t.Id.ToString(CultureInfo.InvariantCulture)).ToList();
+        args.Add(option);
+        args.Add(ids.Count == 0 ? "!" : string.Join(",", ids));
+    }
+
+    private static bool IsCommentary(MkvTrack track, Regex commentary) =>
+        track.Properties.FlagCommentary == true || commentary.IsMatch(track.Properties.TrackName ?? string.Empty);
+
+    private static CustomTrackRule? MatchCustom(MkvTrack track, MuxRuleConfig config)
+    {
+        var name = track.Properties.TrackName ?? string.Empty;
+        foreach (var rule in config.CustomRules)
+        {
+            if (!rule.Enabled || string.IsNullOrWhiteSpace(rule.NamePattern))
+            {
+                continue;
+            }
+
+            var hit = rule.IsRegex
+                ? Regex.IsMatch(name, rule.NamePattern, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, RegexTimeout)
+                : string.Equals(name.Trim(), rule.NamePattern.Trim(), StringComparison.OrdinalIgnoreCase);
+            if (hit)
+            {
+                return rule;
+            }
+        }
+
+        return null;
+    }
+
+    private static SubtitleCategory Classify(MkvTrack track, CustomTrackRule? rule, Regex forced, Regex sdh)
+    {
+        if (rule is not null)
+        {
+            return SubtitleCategory.Custom;
+        }
+
+        var name = track.Properties.TrackName ?? string.Empty;
+        if (forced.IsMatch(name))
+        {
+            return SubtitleCategory.Forced;
+        }
+
+        if (sdh.IsMatch(name) || track.Properties.FlagHearingImpaired == true)
+        {
+            return SubtitleCategory.Sdh;
+        }
+
+        return SubtitleCategory.Standard;
+    }
+
+    private static int CategoryOrder(SubtitleCategory c) => c switch
+    {
+        SubtitleCategory.Forced => 0,
+        SubtitleCategory.Standard => 1,
+        SubtitleCategory.Sdh => 2,
+        SubtitleCategory.Custom => 3,
+        _ => 4,
+    };
+
+    private static bool IsSrt(MkvTrack t) =>
+        string.Equals(t.Properties.CodecId, "S_TEXT/UTF8", StringComparison.OrdinalIgnoreCase)
+        || (t.Codec?.Contains("SubRip", StringComparison.OrdinalIgnoreCase) ?? false);
+
+    private static bool IsPgs(MkvTrack t) =>
+        string.Equals(t.Properties.CodecId, "S_HDMV/PGS", StringComparison.OrdinalIgnoreCase)
+        || (t.Codec?.Contains("PGS", StringComparison.OrdinalIgnoreCase) ?? false);
+
+    private sealed record Decision(string Reason)
+    {
+        public static Decision Drop(string reason) => new(reason);
+    }
+}
