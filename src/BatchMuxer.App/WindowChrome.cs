@@ -13,6 +13,7 @@ namespace BatchMuxer.App;
 /// </summary>
 internal sealed class WindowChrome
 {
+    private const int DwmwaUseImmersiveDarkMode = 20;
     private const int DwmwaBorderColor = 34;
     private const uint DwmwaColorNone = 0xFFFFFFFE;
     private const uint DwmwaColorDefault = 0xFFFFFFFF;
@@ -26,6 +27,7 @@ internal sealed class WindowChrome
     private readonly AppWindow _appWindow;
     private readonly SubclassProc _proc;
     private bool? _borderHidden;
+    private bool? _darkTitleBar;
 
     private WindowChrome(IntPtr hwnd, AppWindow appWindow)
     {
@@ -42,6 +44,54 @@ internal sealed class WindowChrome
         SetWindowSubclass(hwnd, chrome._proc, SubclassId, UIntPtr.Zero);
         chrome.Update();
         return chrome;
+    }
+
+    public IntPtr Handle => _hwnd;
+
+    public AppWindow Window => _appWindow;
+
+    /// <summary>Makes the standard Win32 title bar dark or light to match the app theme.</summary>
+    public void SetTitleBarDark(bool dark)
+    {
+        if (_darkTitleBar == dark)
+        {
+            return;
+        }
+
+        _darkTitleBar = dark;
+        var useDark = dark ? 1 : 0;
+        _ = DwmSetWindowAttribute(_hwnd, DwmwaUseImmersiveDarkMode, ref useDark, sizeof(int));
+
+        try
+        {
+            if (AppWindowTitleBar.IsCustomizationSupported())
+            {
+                var bar = _appWindow.TitleBar;
+                Windows.UI.Color background = dark ? Windows.UI.Color.FromArgb(255, 32, 32, 32) : Windows.UI.Color.FromArgb(255, 243, 243, 243);
+                Windows.UI.Color foreground = dark ? Colors.White : Colors.Black;
+                Windows.UI.Color inactiveForeground = dark ? Windows.UI.Color.FromArgb(255, 160, 160, 160) : Windows.UI.Color.FromArgb(255, 96, 96, 96);
+                Windows.UI.Color hover = dark ? Windows.UI.Color.FromArgb(255, 56, 56, 56) : Windows.UI.Color.FromArgb(255, 224, 224, 224);
+                bar.BackgroundColor = background;
+                bar.ForegroundColor = foreground;
+                bar.InactiveBackgroundColor = background;
+                bar.InactiveForegroundColor = inactiveForeground;
+                bar.ButtonBackgroundColor = background;
+                bar.ButtonForegroundColor = foreground;
+                bar.ButtonInactiveBackgroundColor = background;
+                bar.ButtonInactiveForegroundColor = inactiveForeground;
+                bar.ButtonHoverBackgroundColor = hover;
+                bar.ButtonHoverForegroundColor = foreground;
+                bar.ButtonPressedBackgroundColor = hover;
+                bar.ButtonPressedForegroundColor = foreground;
+            }
+        }
+        catch (Exception ex) when (ex is NotSupportedException or System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            // Caption colors are optional; the DWM attribute above already set the dark/light title bar.
+        }
+
+        // Repaint the non-client area so the change shows immediately.
+        _ = RedrawWindow(_hwnd, IntPtr.Zero, IntPtr.Zero, RdwInvalidate | RdwFrame);
     }
 
     private void Update()
@@ -88,4 +138,14 @@ internal sealed class WindowChrome
 
     [DllImport("dwmapi.dll")]
     private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref uint value, int size);
+
+    [DllImport("dwmapi.dll")]
+    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+
+    private const uint RdwInvalidate = 0x0001;
+    private const uint RdwFrame = 0x0400;
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RedrawWindow(IntPtr hwnd, IntPtr updateRect, IntPtr updateRegion, uint flags);
 }

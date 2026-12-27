@@ -1,5 +1,7 @@
 # BatchMuxer
 
+<img src="src/BatchMuxer.App/Assets/BatchMuxer.png" width="180" align="left" alt="BatchMuxer">
+
 BatchMuxer is a fast Windows desktop app (WinUI 3) that inspects, prunes, renames, reorders, and remuxes MKV tracks across whole season folders. It matches tracks by their properties and by rules instead of track numbers, so a season still muxes cleanly when one episode has an extra track that shifts every later track id.
 
 App created by [Andy Rostad](https://github.com/arostad).  Released under the [MIT License](https://github.com/arostad/BatchMuxer/blob/main/LICENSE).

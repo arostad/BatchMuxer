@@ -1,7 +1,11 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using BatchMuxer.Core;
+using Microsoft.UI;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Media;
+using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Controls;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
@@ -17,10 +21,17 @@ public sealed class EpisodeItem
     public EpisodeMuxPlan? Plan { get; set; }
     public string? Error { get; set; }
 
+    public string Label => EpisodeItem.LabelFor(Source);
+
     public string Display =>
         Source.Season is int s && Source.Episode is int e
             ? $"S{s:00}E{e:00}  {Source.ReleaseName}"
             : Source.ReleaseName;
+
+    public static string LabelFor(EpisodeSource source) =>
+        source.Season is int s && source.Episode is int e
+            ? $"S{s:00}E{e:00} {source.ReleaseName}"
+            : source.ReleaseName;
 }
 
 public sealed class TrackRow
@@ -48,7 +59,9 @@ public partial class MainWindow : Window
     private readonly ObservableCollection<EpisodeItem> _episodes = [];
     private readonly ObservableCollection<string> _customRules = [];
     private SeasonScan? _scan;
+    private readonly IssueAckTracker _issues = new();
     private WindowChrome? _chrome;
+    private AppWindow? _appWindow;
     private bool _loading = true;
     private bool _busy;
 
@@ -63,8 +76,17 @@ public partial class MainWindow : Window
         LoadSettingsIntoUi();
         _loading = false;
         ApplyTheme(_settings.Rules.Theme);
+        _issues.Changed += (_, _) => DispatcherQueue.TryEnqueue(UpdateIssueBanner);
 
         Activated += OnFirstActivated;
+        RootGrid.Loaded += (_, _) => SyncTitleBar();
+        LoadStartupFolderIfRequested();
+
+        RootGrid.ActualThemeChanged += (_, _) =>
+        {
+            SyncTitleBar();
+            UpdateIssueBanner();
+        };
         Closed += (_, _) => SaveSettings();
     }
 
@@ -74,6 +96,59 @@ public partial class MainWindow : Window
     {
         Activated -= OnFirstActivated;
         _chrome = WindowChrome.Attach(this);
+        _appWindow = _chrome.Window;
+        SetWindowIcon();
+        SyncTitleBar();
+        RunNotificationSelfTestIfRequested();
+    }
+
+    /// <summary>Verification hook: a season folder path on the command line is loaded at startup.</summary>
+    private async void LoadStartupFolderIfRequested()
+    {
+        var folder = Environment.GetCommandLineArgs().Skip(1).FirstOrDefault(Directory.Exists);
+        if (folder is not null)
+        {
+            await LoadSeasonAsync(folder);
+        }
+    }
+    private void SetWindowIcon()
+    {
+        try
+        {
+            var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "BatchMuxer.ico");
+            if (_appWindow is not null && File.Exists(icon))
+            {
+                _appWindow.SetIcon(icon);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            // The embedded exe icon still shows if the runtime icon cannot be set.
+        }
+    }
+
+    private void SyncTitleBar()
+    {
+        _chrome?.SetTitleBarDark(RootGrid.ActualTheme == ElementTheme.Dark);
+    }
+
+    /// <summary>Verification hook: BATCHMUXER_NOTIFY_SELFTEST=&lt;file&gt; fires one notification and writes the result.</summary>
+    private static void RunNotificationSelfTestIfRequested()
+    {
+        var path = Environment.GetEnvironmentVariable("BATCHMUXER_NOTIFY_SELFTEST");
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        var result = DesktopNotifier.Show("BatchMuxer notification test", "Notifications are working.");
+        try
+        {
+            File.WriteAllText(path, result + Environment.NewLine);
+        }
+        catch (IOException)
+        {
+        }
     }
 
     private void LoadSettingsIntoUi()
@@ -134,6 +209,7 @@ public partial class MainWindow : Window
 
         Rules.Theme = (ThemePreference)ThemeBox.SelectedIndex;
         ApplyTheme(Rules.Theme);
+        SyncTitleBar();
         SettingsStore.Save(_settings);
     }
 
@@ -206,6 +282,7 @@ public partial class MainWindow : Window
             var runner = new MkvMergeRunner(Rules.MkvMergePath);
             var mkvmerge = runner.Locate();
 
+            var scanIssues = new List<MuxIssue>();
             foreach (var source in _scan.Episodes)
             {
                 var item = new EpisodeItem { Source = source };
@@ -217,15 +294,37 @@ public partial class MainWindow : Window
                 {
                     try
                     {
-                        item.Probe = await runner.ProbeAsync(source.InputPath);
+                        var outcome = await runner.ProbeDetailedAsync(source.InputPath, item.Label);
+                        item.Probe = outcome.Identification;
+                        if (outcome.Issue is { } issue)
+                        {
+                            scanIssues.Add(issue);
+                            if (item.Probe is null)
+                            {
+                                item.Error = issue.Message;
+                            }
+                        }
                     }
-                    catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException or System.Text.Json.JsonException)
+                    catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException or System.Text.Json.JsonException or FileNotFoundException)
                     {
                         item.Error = ex.Message;
+                        scanIssues.Add(new MuxIssue
+                        {
+                            Severity = MuxIssueSeverity.Error,
+                            Stage = MuxIssueStage.Probe,
+                            FilePath = source.InputPath,
+                            EpisodeLabel = item.Label,
+                            Message = ex.Message,
+                        });
                     }
                 }
 
                 _episodes.Add(item);
+            }
+
+            if (scanIssues.Count > 0)
+            {
+                ReportIssues(scanIssues, "scan");
             }
 
             if (mkvmerge is null)
@@ -360,14 +459,27 @@ public partial class MainWindow : Window
         Progress.Visibility = Visibility.Visible;
         var runner = new MkvMergeRunner(Rules.MkvMergePath);
         var done = 0;
-        var failures = new List<string>();
+        var warned = 0;
+        var runIssues = new List<MuxIssue>();
         try
         {
             foreach (var item in _episodes)
             {
                 if (item.Probe is null || item.Source.Season is not int s || item.Source.Episode is not int ep)
                 {
-                    failures.Add($"{item.Source.ReleaseName}: {item.Error ?? "not read"}");
+                    // Probe failures were recorded when the folder was loaded; record anything else here.
+                    if (!_issues.UnacknowledgedIssues.Any(i => i.Stage == MuxIssueStage.Probe && string.Equals(i.FilePath, item.Source.InputPath, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        runIssues.Add(new MuxIssue
+                        {
+                            Severity = MuxIssueSeverity.Error,
+                            Stage = MuxIssueStage.Probe,
+                            FilePath = item.Source.InputPath,
+                            EpisodeLabel = item.Label,
+                            Message = item.Error ?? "Episode was not read, so it was not muxed.",
+                        });
+                    }
+
                     continue;
                 }
 
@@ -376,15 +488,34 @@ public partial class MainWindow : Window
                 var plan = TrackPlanner.Plan(item.Probe, Rules, item.Source.InputPath, output);
                 try
                 {
-                    await runner.RemuxAsync(plan.MkvMergeArguments);
-                    done++;
+                    var outcome = await runner.RemuxDetailedAsync(plan.MkvMergeArguments, item.Source.InputPath, item.Label);
+                    if (outcome.Issue is { } issue)
+                    {
+                        runIssues.Add(issue);
+                        if (issue.Severity == MuxIssueSeverity.Warning)
+                        {
+                            warned++;
+                            done++;
+                        }
+                    }
+                    else
+                    {
+                        done++;
+                    }
                 }
-                catch (Exception ex) when (ex is IOException or InvalidOperationException)
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
                 {
-                    failures.Add($"{item.Source.ReleaseName}: {ex.Message}");
+                    runIssues.Add(new MuxIssue
+                    {
+                        Severity = MuxIssueSeverity.Error,
+                        Stage = MuxIssueStage.Mux,
+                        FilePath = item.Source.InputPath,
+                        EpisodeLabel = item.Label,
+                        Message = ex.Message,
+                    });
                 }
 
-                Progress.Value = 100.0 * (done + failures.Count) / _episodes.Count;
+                Progress.Value = 100.0 * (done + runIssues.Count) / _episodes.Count;
             }
 
             var seasons = _episodes.Where(i => i.Source.Season is not null).Select(i => i.Source.Season!.Value).Distinct().ToList();
@@ -402,18 +533,140 @@ public partial class MainWindow : Window
             _busy = false;
         }
 
-        var summary = $"Muxed {done} of {_episodes.Count} episodes.";
-        if (failures.Count > 0)
+        if (runIssues.Count == 0 && _issues.HasUnacknowledgedIssues)
         {
-            summary += "\n\n" + string.Join("\n", failures);
+            // Earlier probe errors are still waiting for acknowledgement; keep the pinned banner as the result.
+            return;
+        }
+
+        if (runIssues.Count > 0)
+        {
+            // The pinned banner and the notification replace the summary dialog; the banner stays until acknowledged.
+            ReportIssues(runIssues, "mux");
+            return;
+        }
+
+        var summary = $"Muxed {done} of {_episodes.Count} episodes.";
+        if (warned > 0)
+        {
+            summary += $" {warned} finished with warnings.";
         }
 
         await ShowMessageAsync("Mux Season", summary);
     }
 
+    private void ReportIssues(IReadOnlyList<MuxIssue> issues, string stage)
+    {
+        _issues.AddRange(issues);
+        var errors = issues.Count(i => i.Severity == MuxIssueSeverity.Error);
+        var warnings = issues.Count - errors;
+        var episodes = issues.Select(i => i.FilePath).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+        var title = errors > 0
+            ? (stage == "scan" ? "BatchMuxer: files could not be read" : "BatchMuxer: mux finished with errors")
+            : (stage == "scan" ? "BatchMuxer: files read with warnings" : "BatchMuxer: mux finished with warnings");
+        var body = $"{episodes} episode{(episodes == 1 ? "" : "s")}: {errors} error{(errors == 1 ? "" : "s")}, {warnings} warning{(warnings == 1 ? "" : "s")}. Open BatchMuxer to review and acknowledge.";
+        DesktopNotifier.Show(title, body);
+    }
+
+    private void UpdateIssueBanner()
+    {
+        if (!_issues.HasUnacknowledgedIssues)
+        {
+            IssueBanner.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var errors = _issues.UnacknowledgedErrorCount;
+        var warnings = _issues.UnacknowledgedWarningCount;
+        var episodes = _issues.AffectedEpisodeCount;
+        var errorStyle = errors > 0;
+        // Theme dictionary brushes are resolved for the root's actual theme, so the banner follows Light/Dark overrides.
+        IssueBanner.Background = LookupBrush(errorStyle ? "IssueErrorBackgroundBrush" : "IssueWarningBackgroundBrush") ?? IssueBanner.Background;
+        IssueBanner.BorderBrush = LookupBrush(errorStyle ? "IssueErrorBorderBrush" : "IssueWarningBorderBrush") ?? IssueBanner.BorderBrush;
+        IssueBannerTitle.Text = errorStyle ? "Errors need your acknowledgement" : "Warnings need your acknowledgement";
+        var parts = new List<string>();
+        if (errors > 0)
+        {
+            parts.Add($"{errors} error{(errors == 1 ? "" : "s")}");
+        }
+
+        if (warnings > 0)
+        {
+            parts.Add($"{warnings} warning{(warnings == 1 ? "" : "s")}");
+        }
+
+        IssueBannerText.Text = $"{string.Join(", ", parts)} in {episodes} episode{(episodes == 1 ? "" : "s")}. Review the details, then click Acknowledge.";
+        IssueBanner.Visibility = Visibility.Visible;
+    }
+
+    private Brush? LookupBrush(string key)
+    {
+        var themeKey = RootGrid.ActualTheme == ElementTheme.Dark ? "Dark" : RootGrid.ActualTheme == ElementTheme.Light ? "Light" : "Default";
+        if (Application.Current.Resources.ThemeDictionaries.TryGetValue(themeKey, out var dict)
+            && dict is ResourceDictionary rd
+            && rd.TryGetValue(key, out var brush)
+            && brush is Brush b)
+        {
+            return b;
+        }
+
+        return null;
+    }
+
+    private void AcknowledgeIssues_Click(object sender, RoutedEventArgs e) => _issues.AcknowledgeAll();
+
+    private async void ViewIssues_Click(object sender, RoutedEventArgs e)
+    {
+        var panel = new StackPanel { Spacing = 12 };
+        foreach (var issue in _issues.UnacknowledgedIssues)
+        {
+            var block = new StackPanel { Spacing = 2 };
+            block.Children.Add(new TextBlock
+            {
+                Text = $"{issue.SeverityText}: {issue.EpisodeLabel}",
+                FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+                TextWrapping = TextWrapping.Wrap,
+            });
+            block.Children.Add(new TextBlock { Text = issue.FilePath, Opacity = 0.8, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true });
+            block.Children.Add(new TextBlock { Text = $"{issue.StageText}, {issue.ExitCodeText}", Opacity = 0.8, TextWrapping = TextWrapping.Wrap });
+            var details = string.IsNullOrWhiteSpace(issue.Details) ? issue.Message : issue.Details;
+            if (!string.IsNullOrWhiteSpace(issue.Message) && !details.Contains(issue.Message, StringComparison.Ordinal))
+            {
+                details = issue.Message + "\n" + details;
+            }
+
+            block.Children.Add(new TextBlock { Text = details, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true, FontFamily = new FontFamily("Consolas") });
+            panel.Children.Add(block);
+        }
+
+        var dialog = new ContentDialog
+        {
+            Title = "Warnings and errors",
+            Content = new ScrollViewer { Content = panel, MaxHeight = 480, VerticalScrollBarVisibility = ScrollBarVisibility.Auto },
+            CloseButtonText = "Close",
+            XamlRoot = RootGrid.XamlRoot,
+            RequestedTheme = RootGrid.ActualTheme,
+        };
+        dialog.Resources["ContentDialogMaxWidth"] = 1000.0;
+        dialog.Resources["ContentDialogMinWidth"] = 760.0;
+        await dialog.ShowAsync();
+    }
+
     private async void About_Click(object sender, RoutedEventArgs e)
     {
         var panel = new StackPanel { Spacing = 8 };
+        var iconPath = Path.Combine(AppContext.BaseDirectory, "Assets", "BatchMuxer.png");
+        if (File.Exists(iconPath))
+        {
+            panel.Children.Add(new Image
+            {
+                Source = new BitmapImage(new Uri(iconPath)),
+                Width = 96,
+                Height = 96,
+                HorizontalAlignment = HorizontalAlignment.Left,
+            });
+        }
+
         var credit = new TextBlock();
         credit.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = "App created by " });
         credit.Inlines.Add(Link("Andy Rostad", "https://github.com/arostad"));
@@ -434,7 +687,7 @@ public partial class MainWindow : Window
             Content = panel,
             CloseButtonText = "Close",
             XamlRoot = RootGrid.XamlRoot,
-            RequestedTheme = RootGrid.RequestedTheme,
+            RequestedTheme = RootGrid.ActualTheme,
         };
         await dialog.ShowAsync();
     }
@@ -454,8 +707,15 @@ public partial class MainWindow : Window
             Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
             CloseButtonText = "OK",
             XamlRoot = RootGrid.XamlRoot,
-            RequestedTheme = RootGrid.RequestedTheme,
+            RequestedTheme = RootGrid.ActualTheme,
         };
-        await dialog.ShowAsync();
+        try
+        {
+            await dialog.ShowAsync();
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            // Another dialog is open; the message is not worth crashing the app.
+        }
     }
 }
