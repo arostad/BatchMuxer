@@ -61,7 +61,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "updatecheck"; Description: "Check for updates at launch (anonymous country and region count only)"; GroupDescription: "Updates:"; Flags: checkedonce
+Name: "updatecheck"; Description: "Check for updates at launch (anonymous country and region count only)"; GroupDescription: "Updates:"
 
 [Files]
 ; Everything in the publish folder, which CI signs before compiling this installer.
@@ -78,6 +78,62 @@ Filename: "{app}\{#AppExe}"; Description: "{cm:LaunchProgram,BatchMuxer}"; Flags
 Type: dirifempty; Name: "{app}"
 
 [Code]
+function SettingsFilePath: String;
+begin
+  Result := ExpandConstant('{localappdata}\BatchMuxer\settings.json');
+end;
+
+{ True only when settings.json explicitly turns launch update checks off. }
+function UpdateChecksDisabledInSettings: Boolean;
+var
+  RawBytes: AnsiString;
+  JsonText: String;
+begin
+  Result := False;
+  if FileExists(SettingsFilePath) and LoadStringFromFile(SettingsFilePath, RawBytes) then
+  begin
+    JsonText := String(RawBytes);
+    StringChangeEx(JsonText, ' ', '', True);
+    StringChangeEx(JsonText, #9, '', True);
+    StringChangeEx(JsonText, #13, '', True);
+    StringChangeEx(JsonText, #10, '', True);
+    Result := Pos('"CheckForUpdatesAtLaunch":false', JsonText) > 0;
+  end;
+end;
+
+{ UsePreviousTasks restores the saved task list on upgrade, which leaves a task that did not
+  exist in the older install unchecked. Mirror settings.json instead: checked unless the user
+  turned launch update checks off. desktopicon keeps whatever Inno restored. }
+procedure InitializeWizard;
+var
+  Tasks: String;
+begin
+  Tasks := '';
+  if WizardIsTaskSelected('desktopicon') then
+    Tasks := 'desktopicon';
+  if not UpdateChecksDisabledInSettings then
+  begin
+    if Tasks <> '' then
+      Tasks := Tasks + ',';
+    Tasks := Tasks + 'updatecheck';
+  end;
+  WizardSelectTasks(Tasks);
+end;
+
+{ Interactive re-check after the user had turned launch update checks off. }
+procedure EnableUpdateChecksAtLaunch;
+var
+  RawBytes: AnsiString;
+  JsonText: String;
+begin
+  if UpdateChecksDisabledInSettings and LoadStringFromFile(SettingsFilePath, RawBytes) then
+  begin
+    JsonText := String(RawBytes);
+    StringChangeEx(JsonText, '"CheckForUpdatesAtLaunch": false', '"CheckForUpdatesAtLaunch": true', True);
+    StringChangeEx(JsonText, '"CheckForUpdatesAtLaunch":false', '"CheckForUpdatesAtLaunch":true', True);
+    SaveStringToFile(SettingsFilePath, JsonText, False);
+  end;
+end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   SettingsDir, SettingsPath: String;
@@ -85,7 +141,11 @@ var
   JsonText: String;
   BracePos: Integer;
 begin
-  if (CurStep = ssPostInstall) and (not WizardIsTaskSelected('updatecheck')) then
+  if (CurStep = ssPostInstall) and (not WizardSilent()) and WizardIsTaskSelected('updatecheck') then
+  begin
+    EnableUpdateChecksAtLaunch;
+  end
+  else if (CurStep = ssPostInstall) and (not WizardSilent()) and (not WizardIsTaskSelected('updatecheck')) then
   begin
     SettingsDir := ExpandConstant('{localappdata}\BatchMuxer');
     SettingsPath := SettingsDir + '\settings.json';
@@ -99,9 +159,7 @@ begin
       JsonText := String(RawBytes);
       if Pos('"CheckForUpdatesAtLaunch"', JsonText) > 0 then
       begin
-        StringChangeEx(JsonText, '"CheckForUpdatesAtLaunch": true', '"CheckForUpdatesAtLaunch": false', True);
-        StringChangeEx(JsonText, '"CheckForUpdatesAtLaunch":true', '"CheckForUpdatesAtLaunch":false', True);
-        SaveStringToFile(SettingsPath, JsonText, False);
+                SaveStringToFile(SettingsPath, JsonText, False);
       end
       else
       begin
