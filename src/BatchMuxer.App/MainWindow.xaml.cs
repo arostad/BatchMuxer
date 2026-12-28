@@ -1,4 +1,4 @@
-using System.Collections.ObjectModel;
+﻿using System.Collections.ObjectModel;
 using System.Globalization;
 using BatchMuxer.Core;
 using Microsoft.UI;
@@ -25,9 +25,6 @@ public sealed class EpisodeItem
     public string Label => EpisodeItem.LabelFor(Source);
 
     public string Display => EpisodeLabels.Format(Source.Season, Source.Episode, Source.EpisodeEnd, Source.ReleaseName, "  ");
-
-    /// <summary>Subtle zebra background for the Episodes list; transparent on even rows.</summary>
-    public Brush RowBackground { get; set; } = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
     public static string LabelFor(EpisodeSource source) =>
         EpisodeLabels.Format(source.Season, source.Episode, source.EpisodeEnd, source.ReleaseName);
@@ -62,6 +59,9 @@ public sealed class CompareRow
 
     /// <summary>Planned output track name; null or empty when the output track is unnamed.</summary>
     public string? OutputName { get; init; }
+
+    /// <summary>Alternating band behind this row on both the Before and After sides; transparent on even rows.</summary>
+    public Brush RowBackground { get; set; } = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
     public static CompareRow Message(string header, string detail) => new()
     {
@@ -158,7 +158,6 @@ public partial class MainWindow : Window
         Title = "BatchMuxer";
 
         EpisodeList.ItemsSource = _episodes;
-        EpisodeList.ActualThemeChanged += (_, _) => RefreshEpisodeStripes();
         CustomRulesList.ItemsSource = _customRules;
         JobQueueList.ItemsSource = _jobQueue;
 
@@ -203,6 +202,7 @@ public partial class MainWindow : Window
             UpdateIssueBanner();
             UpdateTabVisuals();
             ApplyStatusBarBlinkVisuals();
+            RefreshCompareStripes();
         };
         Closed += (_, _) =>
         {
@@ -585,7 +585,6 @@ public partial class MainWindow : Window
             }
 
             AutoFillQualityTag(_scan);
-            RefreshEpisodeStripes();
             ReplanAll();
             if (_episodes.Count > 0)
             {
@@ -1357,24 +1356,25 @@ public partial class MainWindow : Window
         }
 
         return theme == ElementTheme.Dark
-            ? new SolidColorBrush(Windows.UI.Color.FromArgb(0x08, 0xFF, 0xFF, 0xFF))
-            : new SolidColorBrush(Windows.UI.Color.FromArgb(0x06, 0x00, 0x00, 0x00));
+            ? new SolidColorBrush(Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF))
+            : new SolidColorBrush(Windows.UI.Color.FromArgb(0x0E, 0x00, 0x00, 0x00));
     }
 
-    private void RefreshEpisodeStripes()
+    /// <summary>Re-tints the Before/After bands for the current theme; bindings read RowBackground when the rows are realized.</summary>
+    private void RefreshCompareStripes()
     {
-        for (var i = 0; i < _episodes.Count; i++)
+        if (CompareList.ItemsSource is not IReadOnlyList<CompareRow> rows)
         {
-            _episodes[i].RowBackground = StripeBrush(i, EpisodeList.ActualTheme);
+            return;
         }
 
-        if (EpisodeList.ItemsSource is not null)
+        for (var i = 0; i < rows.Count; i++)
         {
-            var selected = EpisodeList.SelectedItem;
-            EpisodeList.ItemsSource = null;
-            EpisodeList.ItemsSource = _episodes;
-            EpisodeList.SelectedItem = selected;
+            rows[i].RowBackground = StripeBrush(i, RootGrid.ActualTheme);
         }
+
+        CompareList.ItemsSource = null;
+        CompareList.ItemsSource = rows;
     }
 
     private void EpisodeList_SelectionChanged(object sender, SelectionChangedEventArgs e) => ShowSelected();
@@ -1404,6 +1404,7 @@ public partial class MainWindow : Window
             }
 
             CompareList.ItemsSource = rows;
+            RefreshCompareStripes();
         }
         finally
         {
@@ -1451,6 +1452,39 @@ public partial class MainWindow : Window
 
     private CancellationTokenSource? _muxCts;
     private bool _muxing;
+
+    /// <summary>
+    /// While a batch runs the button stays visually active (not grayed out) and shows a spinner with "Multiplexing…".
+    /// Clicks are ignored meanwhile because MuxSeason_Click returns while _busy is set.
+    /// </summary>
+    private void SetMuxButtonRunning(bool running)
+    {
+        if (MuxButton.Content is StackPanel previous)
+        {
+            previous.Children.Clear();
+        }
+
+        MuxButton.Content = null;
+        if (!running)
+        {
+            MuxButtonLabel.Text = "Start Multiplexing";
+            MuxButton.Content = MuxButtonLabel;
+            return;
+        }
+
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        panel.Children.Add(new ProgressRing
+        {
+            Width = 14,
+            Height = 14,
+            IsActive = true,
+            VerticalAlignment = VerticalAlignment.Center,
+            Foreground = MuxButton.Foreground,
+        });
+        MuxButtonLabel.Text = "Multiplexing…";
+        panel.Children.Add(MuxButtonLabel);
+        MuxButton.Content = panel;
+    }
 
     private void SetScanningState(bool scanning, string message)
     {
@@ -1802,7 +1836,7 @@ public partial class MainWindow : Window
 
         _busy = true;
         _muxing = true;
-        MuxButton.IsEnabled = false;
+        SetMuxButtonRunning(true);
 
         var cts = new CancellationTokenSource();
         _muxCts = cts;
@@ -1960,6 +1994,7 @@ public partial class MainWindow : Window
             _muxing = false;
             _busy = false;
             MuxButton.IsEnabled = _episodes.Any(i => i.Probe is not null);
+            SetMuxButtonRunning(false);
         }
 
         if (result.Canceled)

@@ -77,9 +77,11 @@
                     </Grid.ColumnDefinitions>
                     <Button Grid.Column="0" Content="Pick Season Folder" Click="PickFolder_Click" />
                     <TextBlock Grid.Column="1" x:Name="FolderText" Text="Drop a season folder here" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Opacity="0.8" />
-                    <Button Grid.Column="2" x:Name="SettingsButton" Content="Settings" Click="Settings_Click" VerticalAlignment="Bottom" />
-                    <Button Grid.Column="3" Content="About" Click="About_Click" VerticalAlignment="Bottom" />
-                    <Button Grid.Column="4" x:Name="MuxButton" Content="MUX Files" ToolTipService.ToolTip="Mux the loaded files into the MUXED folder" Click="MuxSeason_Click" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Bottom" IsEnabled="False" />
+                    <Button Grid.Column="2" Content="About" Click="About_Click" VerticalAlignment="Bottom" />
+                    <Button Grid.Column="3" x:Name="SettingsButton" Content="Settings" Click="Settings_Click" VerticalAlignment="Bottom" />
+                    <Button Grid.Column="4" x:Name="MuxButton" ToolTipService.ToolTip="Mux the loaded files into the MUXED folder" Click="MuxSeason_Click" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Bottom" IsEnabled="False">
+                        <TextBlock x:Name="MuxButtonLabel" Text="Start Multiplexing" />
+                    </Button>
                 </Grid>
 
                 <!-- Season naming -->
@@ -140,20 +142,10 @@
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
                 <TextBlock Text="Episodes" Style="{StaticResource SubtitleTextBlockStyle}" />
-                <ListView Grid.Row="1" x:Name="EpisodeList" SelectionChanged="EpisodeList_SelectionChanged" SelectionMode="Single"
-                         >
-                    <ListView.ItemContainerStyle>
-                        <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
-                            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                            <Setter Property="Padding" Value="0" />
-                            <Setter Property="Background" Value="{Binding RowBackground}" />
-                        </Style>
-                    </ListView.ItemContainerStyle>
+                <ListView Grid.Row="1" x:Name="EpisodeList" SelectionChanged="EpisodeList_SelectionChanged" SelectionMode="Single">
                     <ListView.ItemTemplate>
                         <DataTemplate>
-                            <Border Padding="12,6">
-                                <TextBlock Text="{Binding Display}" TextWrapping="Wrap" />
-                            </Border>
+                            <TextBlock Text="{Binding Display}" TextWrapping="Wrap" />
                         </DataTemplate>
                     </ListView.ItemTemplate>
                 </ListView>
@@ -208,6 +200,9 @@
                                         <ColumnDefinition Width="8" />
                                         <ColumnDefinition Width="*" MinWidth="0" />
                                     </Grid.ColumnDefinitions>
+                                    <!-- Alternating row bands, identical on the Before and After sides so each line traces across. -->
+                                    <Border Grid.Column="0" Background="{Binding RowBackground}" />
+                                    <Border Grid.Column="2" Background="{Binding RowBackground}" />
                                     <Grid Grid.Column="0" Padding="6,4,6,5">
                                         <Grid.ColumnDefinitions>
                                             <ColumnDefinition Width="Auto" />
