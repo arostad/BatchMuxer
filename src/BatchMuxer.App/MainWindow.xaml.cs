@@ -114,17 +114,27 @@ public sealed class CompareRow
         };
     }
 
+    public ComparisonLine? BeforeHeaderHighlight { get; init; }
+    public ComparisonLine? BeforeDetailHighlight { get; init; }
+    public ComparisonLine? AfterHeaderHighlight { get; init; }
+    public ComparisonLine? AfterDetailHighlight { get; init; }
+
+    public ComparisonLine BeforeHeaderLine => BeforeHeaderHighlight ?? ComparisonLine.Plain(BeforeHeader);
+    public ComparisonLine BeforeDetailLine => BeforeDetailHighlight ?? ComparisonLine.Plain(BeforeDetail);
+    public ComparisonLine AfterHeaderLine => AfterHeaderHighlight ?? ComparisonLine.Plain(AfterHeader);
+    public ComparisonLine AfterDetailLine => AfterDetailHighlight ?? ComparisonLine.Plain(AfterDetail);
+
     public static CompareRow From(ComparisonRow row)
     {
-        var before = Describe(row.Before, row.Before.SourceId, showStatus: true);
+        var text = ComparisonText.Build(row);
         if (row.After is not { } after)
         {
             return new CompareRow
             {
-                BeforeHeader = before.Header,
-                BeforeDetail = before.Detail,
-                AfterHeader = "—",
-                AfterDetail = "Dropped",
+                BeforeHeader = text.BeforeHeader.Text,
+                BeforeDetail = text.BeforeDetail.Text,
+                AfterHeader = text.AfterHeader.Text,
+                AfterDetail = text.AfterDetail.Text,
                 AfterOpacity = 0.45,
                 BeforeOpacity = 0.45,
                 SourceId = row.Before.SourceId,
@@ -133,28 +143,22 @@ public sealed class CompareRow
             };
         }
 
-        var afterText = Describe(after, after.OutputIndex, showStatus: false);
         return new CompareRow
         {
-            BeforeHeader = before.Header,
-            BeforeDetail = before.Detail,
-            AfterHeader = afterText.Header,
-            AfterDetail = afterText.Detail,
+            BeforeHeader = text.BeforeHeader.Text,
+            BeforeDetail = text.BeforeDetail.Text,
+            AfterHeader = text.AfterHeader.Text,
+            AfterDetail = text.AfterDetail.Text,
+            BeforeHeaderHighlight = text.BeforeHeader,
+            BeforeDetailHighlight = text.BeforeDetail,
+            AfterHeaderHighlight = text.AfterHeader,
+            AfterDetailHighlight = text.AfterDetail,
             SourceId = row.Before.SourceId,
             IsKept = true,
             CheckBoxVisibility = Visibility.Visible,
             CanRename = true,
             OutputName = after.Name,
         };
-    }
-
-    private static (string Header, string Detail) Describe(PlannedTrack t, int id, bool showStatus)
-    {
-        var name = string.IsNullOrEmpty(t.Name) ? "(no name)" : t.Name;
-        var channels = t.AudioChannels is int ch ? $", {ch} ch" : string.Empty;
-        var flags = t.FlagsText.Length == 0 ? string.Empty : $"  [{t.FlagsText}]";
-        var status = showStatus ? $"  —  {t.StatusText}" : string.Empty;
-        return ($"[{id}] {t.Type}  {name}{status}", $"{t.Codec}, {t.Language}{channels}{flags}");
     }
 }
 
@@ -958,7 +962,7 @@ public partial class MainWindow : Window
         map[sourceId] = name;
     }
 
-    private static (TextBlock Header, TextBox Box)? RenameEditors(DependencyObject start)
+    private static (HighlightedText Header, TextBox Box)? RenameEditors(DependencyObject start)
     {
         // The pencil is a sibling of the StackPanel; the TextBox is inside it.
         // Walk ancestors so cancel/commit from the TextBox can restore the header.
@@ -967,7 +971,7 @@ public partial class MainWindow : Window
         {
             if (current is Grid grid && grid.Children.Count > 0 && grid.Children[0] is StackPanel panel
                 && panel.Children.Count >= 2
-                && panel.Children[0] is TextBlock header
+                && panel.Children[0] is HighlightedText header
                 && panel.Children[1] is TextBox box)
             {
                 return (header, box);

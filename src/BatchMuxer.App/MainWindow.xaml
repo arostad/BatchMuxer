@@ -235,8 +235,8 @@
                                                   IsChecked="{Binding IsKept, Mode=OneWay}" Visibility="{Binding CheckBoxVisibility}"
                                                   Click="BeforeKeep_Click" ToolTipService.ToolTip="Keep this track in the output" />
                                         <StackPanel Grid.Column="1" Padding="4,0,0,0" Opacity="{Binding BeforeOpacity}">
-                                            <TextBlock Text="{Binding BeforeHeader}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                            <TextBlock Text="{Binding BeforeDetail}" Opacity="0.8" TextWrapping="Wrap" />
+                                            <local:HighlightedText Line="{Binding BeforeHeaderLine}" IsHeader="True" Side="Before" />
+                                            <local:HighlightedText Line="{Binding BeforeDetailLine}" IsDetail="True" Side="Before" />
                                         </StackPanel>
                                     </Grid>
                                     <Grid Grid.Column="2" Padding="10,4,6,5" Opacity="{Binding AfterOpacity}">
@@ -245,11 +245,11 @@
                                             <ColumnDefinition Width="Auto" />
                                         </Grid.ColumnDefinitions>
                                         <StackPanel Grid.Column="0">
-                                            <TextBlock Text="{Binding AfterHeader}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                            <local:HighlightedText Line="{Binding AfterHeaderLine}" IsHeader="True" Side="After" />
                                             <TextBox Visibility="Collapsed" MinHeight="0" Padding="4,1" FontWeight="SemiBold"
                                                      KeyDown="AfterName_KeyDown" LostFocus="AfterName_LostFocus"
                                                      ToolTipService.ToolTip="Output track name. Leave blank for no name. Enter saves, Esc cancels." />
-                                            <TextBlock Text="{Binding AfterDetail}" Opacity="0.8" TextWrapping="Wrap" />
+                                            <local:HighlightedText Line="{Binding AfterDetailLine}" IsDetail="True" Side="After" />
                                         </StackPanel>
                                         <Button Grid.Column="1" Padding="6,2" Margin="4,0,14,0" VerticalAlignment="Center"
                                                 Visibility="{Binding RenameVisibility}" Click="AfterRename_Click"

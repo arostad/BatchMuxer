@@ -64,28 +64,6 @@ public sealed class PlannedTrack
         }
     }
 
-    public string StatusText
-    {
-        get
-        {
-            if (Status == TrackStatus.Dropped)
-            {
-                return DropReason is null ? "Dropped" : $"Dropped: {DropReason}";
-            }
-
-            if (Changes == TrackChange.None)
-            {
-                return "Kept";
-            }
-
-            var parts = new List<string>(4);
-            if (Changes.HasFlag(TrackChange.Renamed)) parts.Add("Renamed");
-            if (Changes.HasFlag(TrackChange.Reordered)) parts.Add("Reordered");
-            if (Changes.HasFlag(TrackChange.LanguageChanged)) parts.Add("Language");
-            if (Changes.HasFlag(TrackChange.FlagChanged)) parts.Add("Flags");
-            return "Kept, " + string.Join(", ", parts);
-        }
-    }
 }
 
 public sealed class EpisodeMuxPlan
