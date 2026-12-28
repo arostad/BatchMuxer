@@ -39,12 +39,13 @@ public sealed class AboutWindow : Window
     private readonly TaskCompletionSource _closed = new();
     private AppVersion? _available;
     private bool _busy;
+    private bool _autoStartUpdate;
     private bool _ownerDisabled;
 
     /// <param name="owner">Main window that owns this modal window.</param>
     /// <param name="isMuxing">True while a mux is running; installing is refused then.</param>
     /// <param name="applyUpdate">Starts the update helper and closes the app.</param>
-    public AboutWindow(Window owner, ElementTheme theme, AppSettings settings, Func<bool> isMuxing, Func<StagedUpdate, Task> applyUpdate, UpdateCheckResult? known = null)
+    public AboutWindow(Window owner, ElementTheme theme, AppSettings settings, Func<bool> isMuxing, Func<StagedUpdate, Task> applyUpdate, UpdateCheckResult? known = null, bool autoStartUpdate = false)
     {
         _owner = WindowNative.GetWindowHandle(owner);
         _settings = settings;
@@ -183,6 +184,8 @@ public sealed class AboutWindow : Window
             ShowCheckResult(known);
         }
 
+        _autoStartUpdate = autoStartUpdate && _available is not null;
+
         Closed += OnClosed;
     }
 
@@ -201,6 +204,12 @@ public sealed class AboutWindow : Window
 
         Activate();
         _closeButton.Focus(FocusState.Pointer);
+        if (_autoStartUpdate)
+        {
+            _autoStartUpdate = false;
+            _ = DownloadAndInstallAsync();
+        }
+
         return _closed.Task;
     }
 
@@ -377,7 +386,7 @@ public sealed class AboutWindow : Window
 
     private async Task DownloadAndInstallAsync()
     {
-        if (_available is null)
+        if (_busy || _available is null)
         {
             return;
         }

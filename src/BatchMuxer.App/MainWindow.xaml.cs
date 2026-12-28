@@ -2132,9 +2132,9 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task ShowAboutAsync(UpdateCheckResult? known)
+    private async Task ShowAboutAsync(UpdateCheckResult? known, bool autoStartUpdate = false)
     {
-        var about = new AboutWindow(this, RootGrid.ActualTheme, _settings, () => _muxing || _busy, ApplyUpdateAsync, known);
+        var about = new AboutWindow(this, RootGrid.ActualTheme, _settings, () => _muxing || _busy, ApplyUpdateAsync, known, autoStartUpdate);
         await about.ShowAsync();
     }
 
@@ -2223,7 +2223,7 @@ public partial class MainWindow : Window
         _dialogOpen = true;
         try
         {
-            await ShowAboutAsync(result);
+            await ShowAboutAsync(result, autoStartUpdate: true);
         }
         finally
         {
