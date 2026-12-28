@@ -1460,7 +1460,7 @@ public partial class MainWindow : Window
         SeasonMuxResult result;
         try
         {
-            result = await Task.Run(() => muxer.RunAsync(scan.DroppedRoot, Rules, items, reportedProbeFailures, progress, maxConcurrent, HandleJobEvent, cts.Token));
+            result = await Task.Run(() => muxer.RunAsync(scan.DroppedRoot, Rules, items, reportedProbeFailures, progress, maxConcurrent, HandleJobEvent, cts.Token, _settings.ReleaseInfoSource, _settings.ReplaceDotsInReleaseInfoFileNames));
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException)
         {

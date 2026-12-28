@@ -23,6 +23,8 @@ public sealed class SettingsDraft
     public bool CheckForUpdatesAtLaunch { get; set; }
     public int MaxConcurrentJobs { get; set; } = AppSettings.DefaultConcurrentJobs;
     public bool WarnOnMissingEpisodes { get; set; } = true;
+    public ReleaseInfoSource ReleaseInfoSource { get; set; } = ReleaseInfoSource.Auto;
+    public bool ReplaceDotsInReleaseInfoFileNames { get; set; } = true;
     public string? MkvMergePathOverride { get; set; }
 
     public static SettingsDraft From(AppSettings settings) => new()
@@ -32,6 +34,8 @@ public sealed class SettingsDraft
         CheckForUpdatesAtLaunch = settings.CheckForUpdatesAtLaunch,
         MaxConcurrentJobs = AppSettings.ClampConcurrentJobs(settings.MaxConcurrentJobs),
         WarnOnMissingEpisodes = settings.WarnOnMissingEpisodes,
+        ReleaseInfoSource = settings.ReleaseInfoSource,
+        ReplaceDotsInReleaseInfoFileNames = settings.ReplaceDotsInReleaseInfoFileNames,
         MkvMergePathOverride = settings.MkvMergePathOverride,
     };
 
@@ -60,6 +64,8 @@ public sealed class SettingsDraft
         settings.CheckForUpdatesAtLaunch = CheckForUpdatesAtLaunch;
         settings.MaxConcurrentJobs = AppSettings.ClampConcurrentJobs(MaxConcurrentJobs);
         settings.WarnOnMissingEpisodes = WarnOnMissingEpisodes;
+        settings.ReleaseInfoSource = ReleaseInfoSource;
+        settings.ReplaceDotsInReleaseInfoFileNames = ReplaceDotsInReleaseInfoFileNames;
         settings.MkvMergePathOverride = MkvMergePathOverride;
         settings.Rules.MkvMergePath = MkvMergePathOverride;
     }
@@ -103,6 +109,8 @@ public sealed class SettingsDialog
     private readonly TextBox _defaultOutput = new() { Header = "Default output folder", PlaceholderText = @"Default: <parent folder>\MUXED" };
     private readonly CheckBox _updates = new() { Content = "Check for updates at launch" };
     private readonly CheckBox _warnMissing = new() { Content = "Warn on missing episodes (E01 to last episode)" };
+    private readonly ComboBox _releaseInfoSource = new() { Header = "Release Info source", HorizontalAlignment = HorizontalAlignment.Stretch };
+    private readonly CheckBox _replaceDots = new() { Content = "Replace dots in file names" };
     private readonly ComboBox _concurrentJobs = new() { Header = "Concurrent mux jobs", MinWidth = 180, HorizontalAlignment = HorizontalAlignment.Left };
 
     // Rules
@@ -137,15 +145,23 @@ public sealed class SettingsDialog
         _applyTheme = applyTheme;
         _currentTheme = currentTheme;
 
-        _tabs.TabItems.Add(MakeTab("General", BuildGeneral()));
-        _tabs.TabItems.Add(MakeTab("Rules", BuildRules()));
-        _tabs.TabItems.Add(MakeTab("Dependencies", BuildDependencies()));
+        _tabs.TabItems.Add(MakeTab("General"));
+        _tabs.TabItems.Add(MakeTab("Rules"));
+        _tabs.TabItems.Add(MakeTab("Dependencies"));
         _tabs.SelectedIndex = (int)tab;
+        var tabHost = BuildTabHost(BuildGeneral(), BuildRules(), BuildDependencies());
+
+        var layout = new Grid();
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        layout.Children.Add(_tabs);
+        Grid.SetRow(tabHost, 1);
+        layout.Children.Add(tabHost);
 
         _dialog = new ContentDialog
         {
             Title = "Settings",
-            Content = _tabs,
+            Content = layout,
             PrimaryButtonText = "Save",
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
@@ -168,19 +184,50 @@ public sealed class SettingsDialog
         return result == ContentDialogResult.Primary;
     }
 
-    private static TabViewItem MakeTab(string header, UIElement content) => new()
+    /// <summary>Header-only tab; the tab bodies live in one shared host so the dialog keeps one size on every tab.</summary>
+    private static TabViewItem MakeTab(string header) => new()
     {
         Header = header,
         IsClosable = false,
-        Content = new ScrollViewer
-        {
-            Content = content,
-            MaxHeight = 520,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-            Padding = new Thickness(4, 12, 12, 4),
-        },
     };
+
+    private static ScrollViewer MakeTabBody(UIElement content) => new()
+    {
+        Content = content,
+        MaxHeight = 520,
+        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        HorizontalContentAlignment = HorizontalAlignment.Stretch,
+        Padding = new Thickness(4, 12, 12, 4),
+    };
+
+    /// <summary>
+    /// Puts every tab body in the same grid cell. Transparent, non-interactive bodies still take part in layout, so the host
+    /// is always as wide and tall as the largest tab and switching tabs never resizes the dialog.
+    /// </summary>
+    private Grid BuildTabHost(params UIElement[] bodies)
+    {
+        var host = new Grid();
+        foreach (var body in bodies)
+        {
+            host.Children.Add(MakeTabBody(body));
+        }
+
+        _tabs.SelectionChanged += (_, _) => ShowSelectedTab(host);
+        ShowSelectedTab(host);
+        return host;
+    }
+
+    private void ShowSelectedTab(Grid host)
+    {
+        for (var i = 0; i < host.Children.Count; i++)
+        {
+            var selected = i == _tabs.SelectedIndex;
+            host.Children[i].Opacity = selected ? 1 : 0;
+            host.Children[i].IsHitTestVisible = selected;
+            ((Control)host.Children[i]).IsEnabled = selected;
+        }
+    }
 
     private static TextBlock SectionHeader(string text) => new()
     {
@@ -272,6 +319,22 @@ public sealed class SettingsDialog
         }));
         panel.Children.Add(Card(_updates));
         panel.Children.Add(Card(_warnMissing));
+
+        foreach (var label in new[] { "Auto (subfolder name, or file name if flat)", "Always parent folder name", "Always MKV file name" })
+        {
+            _releaseInfoSource.Items.Add(new ComboBoxItem { Content = label });
+        }
+
+        var dotsPanel = new StackPanel { Spacing = 2 };
+        dotsPanel.Children.Add(_replaceDots);
+        dotsPanel.Children.Add(new TextBlock
+        {
+            Text = "Replace dots with spaces in file names.",
+            TextWrapping = TextWrapping.Wrap,
+            Opacity = 0.8,
+            Margin = new Thickness(28, 0, 0, 0),
+        });
+        panel.Children.Add(Card(SectionHeader("Release Info.txt"), _releaseInfoSource, dotsPanel));
         return panel;
     }
 
@@ -424,6 +487,8 @@ public sealed class SettingsDialog
         _defaultOutput.Text = _draft.DefaultOutputFolder ?? string.Empty;
         _updates.IsChecked = _draft.CheckForUpdatesAtLaunch;
         _warnMissing.IsChecked = _draft.WarnOnMissingEpisodes;
+        _releaseInfoSource.SelectedIndex = (int)_draft.ReleaseInfoSource;
+        _replaceDots.IsChecked = _draft.ReplaceDotsInReleaseInfoFileNames;
         _concurrentJobs.SelectedIndex = AppSettings.ClampConcurrentJobs(_draft.MaxConcurrentJobs) - 1;
         LoadRulesIntoControls();
     }
@@ -462,6 +527,12 @@ public sealed class SettingsDialog
         _draft.DefaultOutputFolder = output.Length == 0 ? null : output;
         _draft.CheckForUpdatesAtLaunch = _updates.IsChecked == true;
         _draft.WarnOnMissingEpisodes = _warnMissing.IsChecked == true;
+        if (_releaseInfoSource.SelectedIndex >= 0)
+        {
+            _draft.ReleaseInfoSource = (ReleaseInfoSource)_releaseInfoSource.SelectedIndex;
+        }
+
+        _draft.ReplaceDotsInReleaseInfoFileNames = _replaceDots.IsChecked == true;
         if (_concurrentJobs.SelectedIndex >= 0)
         {
             _draft.MaxConcurrentJobs = AppSettings.ClampConcurrentJobs(_concurrentJobs.SelectedIndex + 1);

@@ -63,7 +63,9 @@ public sealed class SeasonMuxer
         IProgress<MuxProgress>? progress,
         int maxConcurrentJobs,
         Action<SeasonJobEvent>? onJobEvent = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        ReleaseInfoSource releaseInfoSource = ReleaseInfoSource.Auto,
+        bool replaceDotsInReleaseInfoFileNames = true)
     {
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(items);
@@ -325,7 +327,7 @@ public sealed class SeasonMuxer
                 foreach (var season in seasons)
                 {
                     var inSeason = items.Where(i => i.Source.Season == season).Select(i => i.Source);
-                    await ReleaseInfoWriter.WriteAsync(ReleaseInfoWriter.ReleaseInfoPath(droppedRoot, rules.Naming, season), inSeason, cancellationToken).ConfigureAwait(false);
+                    await ReleaseInfoWriter.WriteAsync(ReleaseInfoWriter.ReleaseInfoPath(droppedRoot, rules.Naming, season), inSeason, releaseInfoSource, replaceDotsInReleaseInfoFileNames, cancellationToken).ConfigureAwait(false);
                 }
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

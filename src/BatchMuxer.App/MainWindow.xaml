@@ -235,7 +235,7 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <TextBlock Grid.Row="0" Grid.ColumnSpan="3" Text="Custom track rules (keep by track name)" Style="{StaticResource BodyStrongTextBlockStyle}" />
-            <TextBox Grid.Row="1" Grid.Column="0" x:Name="CustomRuleBox" PlaceholderText="Track name to keep (Example: Trivia)" />
+            <TextBox Grid.Row="1" Grid.Column="0" x:Name="CustomRuleBox" PlaceholderText="Track name to keep (example: Trivia)" />
             <Button Grid.Row="1" Grid.Column="1" Content="Add" Click="AddRule_Click" />
             <Button Grid.Row="1" Grid.Column="2" Content="Remove selected" Click="RemoveRule_Click" />
         </Grid>

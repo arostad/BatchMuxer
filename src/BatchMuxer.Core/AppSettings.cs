@@ -23,6 +23,12 @@ public sealed class AppSettings
     /// <summary>Warn after loading a folder when episode numbers between E01 and the last episode are missing. Default on.</summary>
     public bool WarnOnMissingEpisodes { get; set; } = true;
 
+    /// <summary>Where each line of Release Info.txt comes from. Default Auto.</summary>
+    public ReleaseInfoSource ReleaseInfoSource { get; set; } = ReleaseInfoSource.Auto;
+
+    /// <summary>Replace dots with spaces in Release Info.txt lines that come from an MKV file name. Default on.</summary>
+    public bool ReplaceDotsInReleaseInfoFileNames { get; set; } = true;
+
     /// <summary>Maximum number of mux jobs to run concurrently (1..4). Default is 3.</summary>
     public int MaxConcurrentJobs { get; set; } = DefaultConcurrentJobs;
 
