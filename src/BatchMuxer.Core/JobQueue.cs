@@ -24,7 +24,8 @@ public sealed record SeasonJobEvent(
     double Percent,
     JobStatus Status,
     string OutputPath,
-    MuxIssue? Issue = null);
+    MuxIssue? Issue = null,
+    MuxCliLog? CliLog = null);
 
 /// <summary>One entry in the Job Queue table, and the JSON persistence record for warning/error entries.</summary>
 public sealed class JobQueueEntry
@@ -45,6 +46,13 @@ public sealed class JobQueueEntry
     public string? IssueMessage { get; set; }
     public string? IssueDetails { get; set; }
     public int? ExitCode { get; set; }
+
+    /// <summary>Saved mkvmerge command and CLI output (progress lines removed, capped). Persisted with warning/error jobs.</summary>
+    public string? CliLog { get; set; }
+
+    /// <summary>Live capture for a job in this session; preferred over <see cref="CliLog"/> while present.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public MuxCliLog? LiveLog { get; set; }
 }
 
 /// <summary>Aggregated counts and progress percentages shown in the pinned bottom status bar.</summary>
@@ -252,5 +260,63 @@ public static class JobQueueLogic
         IssueMessage = e.IssueMessage,
         IssueDetails = e.IssueDetails,
         ExitCode = e.ExitCode,
+        CliLog = MuxCliLog.Cap(e.LiveLog is { } live ? live.FormatBody() : e.CliLog),
     };
+
+    /// <summary>Full text shown by the Job Queue "View Log" popup (and copied by Copy Log) for one job.</summary>
+    public static string FormatJobLog(JobQueueEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        var sb = new System.Text.StringBuilder();
+        sb.Append("Status: ").Append(FormatStatus(entry.Status)).Append('\n');
+        if (!string.IsNullOrWhiteSpace(entry.EpisodeLabel))
+        {
+            sb.Append("Episode: ").Append(entry.EpisodeLabel).Append('\n');
+        }
+
+        if (!string.IsNullOrWhiteSpace(entry.InputPath))
+        {
+            sb.Append("Input: ").Append(entry.InputPath).Append('\n');
+        }
+
+        if (!string.IsNullOrWhiteSpace(entry.OutputPath))
+        {
+            sb.Append("Output: ").Append(entry.OutputPath).Append('\n');
+        }
+
+        var exitCode = entry.LiveLog?.ExitCode ?? entry.ExitCode;
+        if (exitCode is int code)
+        {
+            sb.Append("Exit code: ").Append(code.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('\n');
+        }
+
+        if (entry.LiveLog?.Duration is { } duration)
+        {
+            sb.Append("Duration: ").Append(MuxCliLog.FormatDuration(duration)).Append('\n');
+        }
+
+        sb.Append('\n');
+        var body = entry.LiveLog?.FormatBody() ?? entry.CliLog;
+        if (!string.IsNullOrWhiteSpace(body))
+        {
+            sb.Append(body.TrimEnd()).Append('\n');
+        }
+        else if (entry.Status == JobStatus.Pending)
+        {
+            sb.Append("Waiting to start…\n");
+        }
+        else if (entry.Status == JobStatus.Running)
+        {
+            sb.Append("Running; no CLI output captured yet.\n");
+        }
+        else
+        {
+            var details = string.IsNullOrWhiteSpace(entry.IssueDetails) ? entry.IssueMessage : entry.IssueDetails;
+            sb.Append(string.IsNullOrWhiteSpace(details)
+                ? entry.Status == JobStatus.Canceled ? "Canceled before this job started; mkvmerge was not run.\n" : "No CLI output was captured for this job.\n"
+                : details.TrimEnd() + "\n");
+        }
+
+        return sb.ToString();
+    }
 }

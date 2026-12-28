@@ -231,6 +231,7 @@ public partial class MainWindow : Window
             UpdateTabVisuals();
             ApplyStatusBarBlinkVisuals();
             RefreshCompareStripes();
+            ApplyQueueStatusColors();
         };
         Closed += (_, _) =>
         {
@@ -247,6 +248,7 @@ public partial class MainWindow : Window
         Activated -= OnFirstActivated;
         _chrome = WindowChrome.Attach(this);
         _appWindow = _chrome.Window;
+        _appWindow.Closing += OnAppWindowClosing;
         SetWindowIcon();
         SyncTitleBar();
         RunNotificationSelfTestIfRequested();
@@ -1725,6 +1727,7 @@ public partial class MainWindow : Window
     {
         var selected = JobQueueList.SelectedItem as JobQueueRowItem;
         ClearSelectedJobButton.IsEnabled = selected is not null && JobQueueLogic.CanClearEntry(selected.Entry);
+        ViewJobLogButton.IsEnabled = selected is not null;
         ClearCompletedJobsButton.IsEnabled = _jobQueue.Any(r => JobQueueLogic.IsCompletedOkOrCanceled(r.Entry));
         ClearIssuesJobsButton.IsEnabled = _jobQueue.Any(r => JobQueueLogic.ShouldPersistOnClose(r.Entry));
         CancelActiveJobsButton.IsEnabled = _muxCts is { IsCancellationRequested: false } && (_queueSummary.PendingCount > 0 || _queueSummary.RunningCount > 0);
@@ -1778,6 +1781,7 @@ public partial class MainWindow : Window
         _queueSummary = summary;
 
         JobQueueEmptyText.Visibility = _jobQueue.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        ApplyQueueStatusColors();
 
         StatusJobsText.Text = $"Jobs to execute: {summary.PendingCount} pending, {summary.RunningCount} running";
         StatusWarningsText.Text = $"{summary.WarningCount} {(summary.WarningCount == 1 ? "warning" : "warnings")}";
@@ -1828,6 +1832,27 @@ public partial class MainWindow : Window
         UpdateSelectedJobDetail();
     }
 
+    /// <summary>Colors the Job Queue Status column by outcome, using brushes for the current Light/Dark theme.</summary>
+    private void ApplyQueueStatusColors()
+    {
+        var primary = LookupBrush("TextFillColorPrimaryBrush");
+        foreach (var row in _jobQueue)
+        {
+            var brush = row.Entry.Status switch
+            {
+                JobStatus.CompletedOk => LookupBrush("QueueStatusOkBrush"),
+                JobStatus.CompletedWithWarnings => LookupBrush("QueueStatusWarningBrush"),
+                JobStatus.Failed => LookupBrush("QueueStatusErrorBrush"),
+                JobStatus.Canceled => LookupBrush("QueueStatusMutedBrush"),
+                _ => primary,
+            };
+            if (!ReferenceEquals(row.StatusForeground, brush))
+            {
+                row.StatusForeground = brush;
+                row.NotifyChanged();
+            }
+        }
+    }
     private void ApplyStatusBarBlinkVisuals()
     {
         var idle = LookupBrush("IdleStatusIconBrush") ?? new SolidColorBrush(Microsoft.UI.Colors.Gray);
@@ -1850,6 +1875,104 @@ public partial class MainWindow : Window
         else
         {
             ErrorSquareBadge.Background = idle;
+        }
+    }
+
+    private bool _allowCloseWhileMuxing;
+    private bool _closePromptOpen;
+
+    /// <summary>
+    /// Closing the window while a multiplex batch is running asks first. The close is canceled immediately so the
+    /// running mkvmerge processes keep going untouched while the warning dialog is shown.
+    /// </summary>
+    private void OnAppWindowClosing(Microsoft.UI.Windowing.AppWindow sender, Microsoft.UI.Windowing.AppWindowClosingEventArgs args)
+    {
+        if (_allowCloseWhileMuxing || !_muxing)
+        {
+            return;
+        }
+
+        args.Cancel = true;
+        if (_closePromptOpen)
+        {
+            return;
+        }
+
+        _ = ConfirmCloseWhileMuxingAsync();
+    }
+
+    private async Task ConfirmCloseWhileMuxingAsync()
+    {
+        _closePromptOpen = true;
+        try
+        {
+            // Another dialog (chapters, update offer, log, ...) may be open; wait for it rather than failing to show.
+            await WaitForDialogSlotAsync();
+            if (!_muxing)
+            {
+                _allowCloseWhileMuxing = true;
+                Close();
+                return;
+            }
+
+            var dialog = new ContentDialog
+            {
+                Title = "Multiplexing in progress",
+                Content = new TextBlock
+                {
+                    Text = "Multiplexing is still running. If you close BatchMuxer now, the active multiplex job(s) will be canceled and any in-progress partial output files will be deleted. Completed output files are kept.",
+                    TextWrapping = TextWrapping.Wrap,
+                },
+                PrimaryButtonText = "Cancel jobs & close",
+                CloseButtonText = "Keep running",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = RootGrid.XamlRoot,
+                RequestedTheme = RootGrid.ActualTheme,
+            };
+
+            _dialogOpen = true;
+            ContentDialogResult result;
+            try
+            {
+                result = await dialog.ShowAsync();
+            }
+            finally
+            {
+                _dialogOpen = false;
+            }
+
+            if (result != ContentDialogResult.Primary)
+            {
+                return;
+            }
+
+            if (_muxing)
+            {
+                if (_muxCts is { IsCancellationRequested: false })
+                {
+                    CancelActiveJobsButton.IsEnabled = false;
+                    StatusBarMessageText.Text = "Canceling active mux jobs...";
+                    _muxCts.Cancel();
+                }
+
+                // Let the existing cancellation path stop mkvmerge and delete partial output before the window closes.
+                var deadline = DateTime.UtcNow.AddSeconds(30);
+                while (_muxing && DateTime.UtcNow < deadline)
+                {
+                    await Task.Delay(100);
+                }
+            }
+
+            _allowCloseWhileMuxing = true;
+            Close();
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            // Could not show the prompt; leave the app and the running jobs as they are.
+        }
+        finally
+        {
+            _closePromptOpen = false;
         }
     }
 
@@ -2034,6 +2157,7 @@ public partial class MainWindow : Window
                 switch (ev.Kind)
                 {
                     case SeasonJobEventKind.Started:
+                        entry.LiveLog = ev.CliLog;
                         entry.Status = JobStatus.Running;
                         entry.DateStarted = DateTimeOffset.Now;
                         entry.Progress = 0;
@@ -2051,6 +2175,12 @@ public partial class MainWindow : Window
                         entry.Status = ev.Status;
                         entry.Progress = ev.Percent;
                         entry.DateEnded = DateTimeOffset.Now;
+                        if (ev.CliLog is { } finishedLog)
+                        {
+                            entry.LiveLog = finishedLog;
+                            entry.CliLog = MuxCliLog.Cap(finishedLog.FormatBody());
+                        }
+
                         if (ev.Issue is { } issue)
                         {
                             if (issue.Severity == MuxIssueSeverity.Warning)
@@ -2138,6 +2268,7 @@ public partial class MainWindow : Window
                 if (row.Entry.Status == JobStatus.Pending)
                 {
                     row.Entry.Status = JobStatus.Canceled;
+                    row.Entry.DateEnded ??= DateTimeOffset.Now;
                     row.NotifyChanged();
                 }
             }
@@ -2471,6 +2602,323 @@ public partial class MainWindow : Window
         }
         finally
         {
+            _dialogOpen = false;
+        }
+    }
+
+    /// <summary>Shows a context menu in the app's current Light/Dark theme (flyouts are not in the page tree, so they do not inherit it).</summary>
+    private void ShowThemedFlyout(MenuFlyout flyout, FrameworkElement target, Windows.Foundation.Point position)
+    {
+        flyout.XamlRoot = RootGrid.XamlRoot;
+        flyout.Opened += (_, _) =>
+        {
+            if (target.XamlRoot is null)
+            {
+                return;
+            }
+
+            foreach (var popup in Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(target.XamlRoot))
+            {
+                if (popup.Child is MenuFlyoutPresenter presenter)
+                {
+                    presenter.RequestedTheme = RootGrid.ActualTheme;
+                }
+            }
+        };
+        flyout.ShowAt(target, position);
+    }
+
+    /// <summary>Walks up from the right-tapped element to its list item container, or null for empty list space.</summary>
+    private static TContainer? ContainerFromSource<TContainer>(object? source, DependencyObject list) where TContainer : DependencyObject
+    {
+        var current = source as DependencyObject;
+        while (current is not null && !ReferenceEquals(current, list))
+        {
+            if (current is TContainer container)
+            {
+                return container;
+            }
+
+            current = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetParent(current);
+        }
+
+        return null;
+    }
+
+    private static void CopyTextToClipboard(string text)
+    {
+        var package = new DataPackage();
+        package.SetText(text);
+        Clipboard.SetContent(package);
+    }
+
+    private static void ShowInExplorer(string path, bool selectFile)
+    {
+        try
+        {
+            if (selectFile && File.Exists(path))
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"/select,\"{path}\"") { UseShellExecute = true });
+                return;
+            }
+
+            var folder = Directory.Exists(path) ? path : Path.GetDirectoryName(path);
+            if (!string.IsNullOrEmpty(folder) && Directory.Exists(folder))
+            {
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("explorer.exe", $"\"{folder}\"") { UseShellExecute = true });
+            }
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
+        {
+            // Explorer could not be started; nothing else to do.
+        }
+    }
+
+    private void JobQueueList_RightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if (ContainerFromSource<ListViewItem>(e.OriginalSource, JobQueueList) is not { } container
+            || JobQueueList.ItemFromContainer(container) is not JobQueueRowItem row)
+        {
+            return;
+        }
+
+        JobQueueList.SelectedItem = row;
+        var entry = row.Entry;
+        var flyout = new MenuFlyout { XamlRoot = RootGrid.XamlRoot };
+
+        var viewLog = new MenuFlyoutItem { Text = "View Log" };
+        viewLog.Click += (_, _) => ViewJobLog_Click(ViewJobLogButton, new RoutedEventArgs());
+        flyout.Items.Add(viewLog);
+
+        var hasOutput = !string.IsNullOrWhiteSpace(entry.OutputPath);
+        var openFolder = new MenuFlyoutItem { Text = "Open Output Folder", IsEnabled = hasOutput };
+        openFolder.Click += (_, _) => ShowInExplorer(entry.OutputPath, selectFile: true);
+        flyout.Items.Add(openFolder);
+
+        var copyPath = new MenuFlyoutItem { Text = "Copy Output Path", IsEnabled = hasOutput };
+        copyPath.Click += (_, _) =>
+        {
+            try
+            {
+                CopyTextToClipboard(entry.OutputPath);
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+            {
+            }
+        };
+        flyout.Items.Add(copyPath);
+
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
+        var remove = new MenuFlyoutItem { Text = "Remove from Queue", IsEnabled = JobQueueLogic.CanClearEntry(entry) };
+        remove.Click += (_, _) =>
+        {
+            if (!JobQueueLogic.CanClearEntry(entry))
+            {
+                return;
+            }
+
+            _jobQueue.Remove(row);
+            _activeBatchJobIds.Remove(entry.Id);
+            JobQueueStore.Save(_jobQueue.Select(r => r.Entry));
+            RefreshQueueUi();
+        };
+        flyout.Items.Add(remove);
+
+        ShowThemedFlyout(flyout, container, e.GetPosition(container));
+        e.Handled = true;
+    }
+
+    private void EpisodeList_RightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if (ContainerFromSource<ListViewItem>(e.OriginalSource, EpisodeList) is not { } container
+            || EpisodeList.ItemFromContainer(container) is not EpisodeItem item)
+        {
+            return;
+        }
+
+        EpisodeList.SelectedItem = item;
+        var flyout = new MenuFlyout { XamlRoot = RootGrid.XamlRoot };
+
+        var toggle = new MenuFlyoutItem { Text = item.IsIncluded ? "Uncheck Episode" : "Check Episode" };
+        toggle.Click += (_, _) =>
+        {
+            item.IsIncluded = !item.IsIncluded;
+            RefreshEpisodeInclusionStatus();
+        };
+        flyout.Items.Add(toggle);
+
+        var checkAll = new MenuFlyoutItem { Text = "Check All", IsEnabled = _episodes.Any(x => !x.IsIncluded) };
+        checkAll.Click += (_, _) => SetAllEpisodesIncluded(true);
+        flyout.Items.Add(checkAll);
+
+        var uncheckAll = new MenuFlyoutItem { Text = "Uncheck All", IsEnabled = _episodes.Any(x => x.IsIncluded) };
+        uncheckAll.Click += (_, _) => SetAllEpisodesIncluded(false);
+        flyout.Items.Add(uncheckAll);
+
+        flyout.Items.Add(new MenuFlyoutSeparator());
+
+        var inputPath = item.Source.InputPath;
+        var openLocation = new MenuFlyoutItem { Text = "Open File Location", IsEnabled = !string.IsNullOrWhiteSpace(inputPath) && File.Exists(inputPath) };
+        openLocation.Click += (_, _) => ShowInExplorer(inputPath, selectFile: true);
+        flyout.Items.Add(openLocation);
+
+        var remove = new MenuFlyoutItem { Text = "Remove from List", IsEnabled = !_scanning && !_muxing };
+        remove.Click += (_, _) => RemoveEpisodeFromList(item);
+        flyout.Items.Add(remove);
+
+        ShowThemedFlyout(flyout, container, e.GetPosition(container));
+        e.Handled = true;
+    }
+
+    private void SetAllEpisodesIncluded(bool included)
+    {
+        foreach (var episode in _episodes)
+        {
+            episode.IsIncluded = included;
+        }
+
+        RefreshEpisodeInclusionStatus();
+    }
+
+    private void RefreshEpisodeInclusionStatus()
+    {
+        UpdateEpisodeInclusionUi();
+        if (!_busy && !_scanning)
+        {
+            var included = IncludedEpisodes().Count;
+            StatusBarMessageText.Text = _episodes.Count > 0 && included == 0
+                ? "No episodes checked. Check at least one episode to multiplex."
+                : LoadedEpisodesStatus();
+        }
+    }
+
+    /// <summary>Removes one episode from the loaded list, keeping selection, preview, and status consistent.</summary>
+    private void RemoveEpisodeFromList(EpisodeItem item)
+    {
+        if (_scanning || _muxing)
+        {
+            return;
+        }
+
+        var index = _episodes.IndexOf(item);
+        if (index < 0)
+        {
+            return;
+        }
+
+        if (_episodes.Count == 1)
+        {
+            ClearEpisodes_Click(ClearEpisodesButton, new RoutedEventArgs());
+            return;
+        }
+
+        var wasSelected = ReferenceEquals(EpisodeList.SelectedItem, item);
+        _episodes.RemoveAt(index);
+        _trackOverrides.Remove(item);
+        _chapterOverrides.Remove(item);
+        _trackNameOverrides.Remove(item);
+
+        if (wasSelected)
+        {
+            EpisodeList.SelectedItem = _episodes[Math.Min(index, _episodes.Count - 1)];
+            EpisodeList.ScrollIntoView(EpisodeList.SelectedItem);
+        }
+
+        UpdateEpisodeInclusionUi();
+        if (!_busy)
+        {
+            StatusBarMessageText.Text = LoadedEpisodesStatus();
+        }
+    }
+
+    private async void ViewJobLog_Click(object sender, RoutedEventArgs e)
+    {
+        if (JobQueueList.SelectedItem is not JobQueueRowItem row || _dialogOpen || _settingsOpen)
+        {
+            return;
+        }
+
+        var entry = row.Entry;
+        var logBox = new TextBox
+        {
+            Text = JobQueueLogic.FormatJobLog(entry),
+            IsReadOnly = true,
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 12,
+            BorderThickness = new Thickness(0),
+            Background = new SolidColorBrush(Colors.Transparent),
+        };
+        ScrollViewer.SetVerticalScrollBarVisibility(logBox, ScrollBarVisibility.Auto);
+        ScrollViewer.SetHorizontalScrollBarVisibility(logBox, ScrollBarVisibility.Disabled);
+
+        var scroll = new ScrollViewer
+        {
+            Content = logBox,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            MaxHeight = 520,
+            MinHeight = 280,
+        };
+
+        var title = string.IsNullOrWhiteSpace(entry.EpisodeLabel) ? "Job Log" : $"Job Log — {entry.EpisodeLabel}";
+        var dialog = new ContentDialog
+        {
+            Title = title,
+            Content = scroll,
+            PrimaryButtonText = "Copy Log",
+            CloseButtonText = "Close",
+            DefaultButton = ContentDialogButton.Close,
+            XamlRoot = RootGrid.XamlRoot,
+            RequestedTheme = RootGrid.ActualTheme,
+        };
+        dialog.Resources["ContentDialogMinWidth"] = 680.0;
+        dialog.Resources["ContentDialogMaxWidth"] = 920.0;
+
+        // Copying keeps the popup open.
+        dialog.PrimaryButtonClick += (_, args) =>
+        {
+            args.Cancel = true;
+            try
+            {
+                var package = new DataPackage();
+                package.SetText(logBox.Text ?? string.Empty);
+                Clipboard.SetContent(package);
+                dialog.PrimaryButtonText = "Copied";
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+            {
+                dialog.PrimaryButtonText = "Copy failed";
+            }
+        };
+
+        // Keep the text current while the job is pending or running.
+        var refresh = DispatcherQueue.CreateTimer();
+        refresh.Interval = TimeSpan.FromMilliseconds(500);
+        refresh.Tick += (_, _) =>
+        {
+            var latest = JobQueueLogic.FormatJobLog(entry);
+            if (!string.Equals(latest, logBox.Text, StringComparison.Ordinal))
+            {
+                logBox.Text = latest;
+            }
+        };
+
+        _dialogOpen = true;
+        refresh.Start();
+        try
+        {
+            await dialog.ShowAsync();
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            // Another dialog is open.
+        }
+        finally
+        {
+            refresh.Stop();
             _dialogOpen = false;
         }
     }

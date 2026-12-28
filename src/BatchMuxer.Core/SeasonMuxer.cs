@@ -177,7 +177,8 @@ public sealed class SeasonMuxer
                         ? ReleaseInfoWriter.EpisodeOutputPath(droppedRoot, rules.Naming, ps, pe, item.Source.EpisodeEnd, item.QualityTagOverride)
                         : outputName;
 
-                    onJobEvent?.Invoke(new SeasonJobEvent(index, SeasonJobEventKind.Started, 0, JobStatus.Running, plannedOutputPath));
+                    var cliLog = new MuxCliLog();
+                    onJobEvent?.Invoke(new SeasonJobEvent(index, SeasonJobEventKind.Started, 0, JobStatus.Running, plannedOutputPath, CliLog: cliLog));
                     ReportProgress(fileIndex, outputName, 0);
 
                     if (item.Probe is null || item.Source.Season is not int season || item.Source.Episode is not int episode)
@@ -204,7 +205,9 @@ public sealed class SeasonMuxer
                             completed++;
                         }
 
-                        onJobEvent?.Invoke(new SeasonJobEvent(index, SeasonJobEventKind.Completed, 100, JobStatus.Failed, plannedOutputPath, issue));
+                        cliLog.AddNote("BatchMuxer: " + issue.Message);
+                        cliLog.Finish(null, null);
+                        onJobEvent?.Invoke(new SeasonJobEvent(index, SeasonJobEventKind.Completed, 100, JobStatus.Failed, plannedOutputPath, issue, cliLog));
                         ReportProgress(fileIndex, outputName, 100);
                         return;
                     }
@@ -225,7 +228,7 @@ public sealed class SeasonMuxer
 
                     try
                     {
-                        var outcome = await _runner.RemuxDetailedAsync(plan.MkvMergeArguments, item.Source.InputPath, item.EpisodeLabel, fileProgress, cancellationToken).ConfigureAwait(false);
+                        var outcome = await _runner.RemuxDetailedAsync(plan.MkvMergeArguments, item.Source.InputPath, item.EpisodeLabel, fileProgress, cancellationToken, cliLog).ConfigureAwait(false);
                         if (outcome.Canceled)
                         {
                             double pct;
@@ -235,7 +238,7 @@ public sealed class SeasonMuxer
                                 pct = itemPercents[index];
                             }
 
-                            onJobEvent?.Invoke(new SeasonJobEvent(index, SeasonJobEventKind.Completed, pct, JobStatus.Canceled, output));
+                            onJobEvent?.Invoke(new SeasonJobEvent(index, SeasonJobEventKind.Completed, pct, JobStatus.Canceled, output, CliLog: cliLog));
                             return;
                         }
 
@@ -267,7 +270,7 @@ public sealed class SeasonMuxer
                             completed++;
                         }
 
-                        onJobEvent?.Invoke(new SeasonJobEvent(index, SeasonJobEventKind.Completed, 100, finalStatus, output, finalIssue));
+                        onJobEvent?.Invoke(new SeasonJobEvent(index, SeasonJobEventKind.Completed, 100, finalStatus, output, finalIssue, cliLog));
                         ReportProgress(fileIndex, outputName, 100);
                     }
                     catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -280,7 +283,8 @@ public sealed class SeasonMuxer
                             pct = itemPercents[index];
                         }
 
-                        onJobEvent?.Invoke(new SeasonJobEvent(index, SeasonJobEventKind.Completed, pct, JobStatus.Canceled, output));
+                        cliLog.AddNote("BatchMuxer: canceled; the partial output file was deleted.");
+                        onJobEvent?.Invoke(new SeasonJobEvent(index, SeasonJobEventKind.Completed, pct, JobStatus.Canceled, output, CliLog: cliLog));
                     }
                     catch (Exception ex) when (ex is IOException or InvalidOperationException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
                     {
@@ -299,7 +303,9 @@ public sealed class SeasonMuxer
                             completed++;
                         }
 
-                        onJobEvent?.Invoke(new SeasonJobEvent(index, SeasonJobEventKind.Completed, 100, JobStatus.Failed, output, issue));
+                        cliLog.AddNote("BatchMuxer: " + ex.Message);
+                        cliLog.Finish(null, null);
+                        onJobEvent?.Invoke(new SeasonJobEvent(index, SeasonJobEventKind.Completed, 100, JobStatus.Failed, output, issue, cliLog));
                         ReportProgress(fileIndex, outputName, 100);
                     }
                 }

@@ -27,6 +27,10 @@
                     <SolidColorBrush x:Key="ErrorBlinkOnBrush" Color="#FFD13438" />
                     <SolidColorBrush x:Key="ErrorBlinkOffBrush" Color="#FF8C5A5C" />
                     <SolidColorBrush x:Key="IdleStatusIconBrush" Color="#FF6E6E6E" />
+    <SolidColorBrush x:Key="QueueStatusOkBrush" Color="#FF0F7B0F" />
+    <SolidColorBrush x:Key="QueueStatusWarningBrush" Color="#FF8A6D00" />
+    <SolidColorBrush x:Key="QueueStatusErrorBrush" Color="#FFC42B1C" />
+    <SolidColorBrush x:Key="QueueStatusMutedBrush" Color="#FF6E6E6E" />
                     <SolidColorBrush x:Key="TabActiveIndicatorBrush" Color="#FF0078D4" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
@@ -48,6 +52,10 @@
                     <SolidColorBrush x:Key="ErrorBlinkOnBrush" Color="#FFFF5252" />
                     <SolidColorBrush x:Key="ErrorBlinkOffBrush" Color="#FF6E3535" />
                     <SolidColorBrush x:Key="IdleStatusIconBrush" Color="#FF9A9A9A" />
+    <SolidColorBrush x:Key="QueueStatusOkBrush" Color="#FF6CCB5F" />
+    <SolidColorBrush x:Key="QueueStatusWarningBrush" Color="#FFFCE100" />
+    <SolidColorBrush x:Key="QueueStatusErrorBrush" Color="#FFFF6B6B" />
+    <SolidColorBrush x:Key="QueueStatusMutedBrush" Color="#FF9A9A9A" />
                     <SolidColorBrush x:Key="TabActiveIndicatorBrush" Color="#FF4CC2FF" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="HighContrast">
@@ -69,6 +77,10 @@
                     <SolidColorBrush x:Key="ErrorBlinkOnBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                     <SolidColorBrush x:Key="ErrorBlinkOffBrush" Color="{ThemeResource SystemColorGrayTextColor}" />
                     <SolidColorBrush x:Key="IdleStatusIconBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="QueueStatusOkBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="QueueStatusWarningBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="QueueStatusErrorBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+    <SolidColorBrush x:Key="QueueStatusMutedBrush" Color="{ThemeResource SystemColorGrayTextColor}" />
                     <SolidColorBrush x:Key="TabActiveIndicatorBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>

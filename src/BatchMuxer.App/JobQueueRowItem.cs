@@ -15,6 +15,9 @@ public sealed class JobQueueRowItem : INotifyPropertyChanged
 
     public JobQueueEntry Entry { get; }
 
+    /// <summary>Status column text color: green OK, yellow warnings, red failed, muted canceled, otherwise the default text color.</summary>
+    public Microsoft.UI.Xaml.Media.Brush? StatusForeground { get; set; }
+
     public string StatusText => JobQueueLogic.FormatStatus(Entry.Status);
 
     public Visibility WarningIconVisibility =>
@@ -41,6 +44,11 @@ public sealed class JobQueueRowItem : INotifyPropertyChanged
         ? dt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture)
         : string.Empty;
 
+    /// <summary>Blank while the job is queued or running; set when it finishes (completed, warning, failed, or canceled).</summary>
+    public string DateCompletedText => Entry.DateEnded is { } dt && Entry.Status is not (JobStatus.Pending or JobStatus.Running)
+        ? dt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture)
+        : string.Empty;
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public void NotifyChanged()
@@ -59,5 +67,7 @@ public sealed class JobQueueRowItem : INotifyPropertyChanged
         handler(this, new PropertyChangedEventArgs(nameof(ProgressText)));
         handler(this, new PropertyChangedEventArgs(nameof(DateAddedText)));
         handler(this, new PropertyChangedEventArgs(nameof(DateStartedText)));
+        handler(this, new PropertyChangedEventArgs(nameof(DateCompletedText)));
+        handler(this, new PropertyChangedEventArgs(nameof(StatusForeground)));
     }
 }

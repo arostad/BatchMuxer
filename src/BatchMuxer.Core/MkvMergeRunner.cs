@@ -116,23 +116,44 @@ public sealed class MkvMergeRunner
     }
 
     /// <summary>Runs one mux and classifies the result: 0 clean, 1 completed with warnings, anything else failed.</summary>
-    public async Task<RemuxOutcome> RemuxDetailedAsync(IReadOnlyList<string> arguments, string file, string episodeLabel, IProgress<int>? progress = null, CancellationToken cancellationToken = default)
+    public Task<RemuxOutcome> RemuxDetailedAsync(IReadOnlyList<string> arguments, string file, string episodeLabel, IProgress<int>? progress = null, CancellationToken cancellationToken = default)
+        => RemuxDetailedAsync(arguments, file, episodeLabel, progress, cancellationToken, cliLog: null);
+
+    /// <summary>Runs one mux, optionally recording the command line, CLI output, exit code, and duration into <paramref name="cliLog"/>.</summary>
+    public async Task<RemuxOutcome> RemuxDetailedAsync(IReadOnlyList<string> arguments, string file, string episodeLabel, IProgress<int>? progress, CancellationToken cancellationToken, MuxCliLog? cliLog)
     {
         ArgumentNullException.ThrowIfNull(arguments);
-        var exe = Locate() ?? throw new FileNotFoundException("mkvmerge.exe was not found. Install MKVToolNix or set its path.");
+        var stopwatch = Stopwatch.StartNew();
+        string exe;
+        try
+        {
+            exe = Locate() ?? throw new FileNotFoundException("mkvmerge.exe was not found. Install MKVToolNix or set its path.");
+        }
+        catch (FileNotFoundException ex)
+        {
+            cliLog?.AddNote("BatchMuxer: " + ex.Message);
+            cliLog?.Finish(null, null);
+            throw;
+        }
+
+        cliLog?.SetCommand(exe, arguments);
         int exitCode;
         string stdout;
         string stderr;
         try
         {
-            (exitCode, stdout, stderr) = await RunAsync(exe, arguments, progress, cancellationToken).ConfigureAwait(false);
+            (exitCode, stdout, stderr) = await RunAsync(exe, arguments, progress, cancellationToken, cliLog).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
+            cliLog?.AddNote("BatchMuxer: canceled; the partial output file was deleted.");
+            cliLog?.Finish(null, stopwatch.Elapsed);
             return RemuxOutcome.CanceledResult;
         }
         catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {
+            cliLog?.AddNote("BatchMuxer: could not run mkvmerge: " + ex.Message);
+            cliLog?.Finish(null, stopwatch.Elapsed);
             return new RemuxOutcome(null, new MuxIssue
             {
                 Severity = MuxIssueSeverity.Error,
@@ -147,9 +168,12 @@ public sealed class MkvMergeRunner
         if (cancellationToken.IsCancellationRequested)
         {
             DeletePartialOutput(OutputPathFromArguments(arguments));
+            cliLog?.AddNote("BatchMuxer: canceled; the partial output file was deleted.");
+            cliLog?.Finish(exitCode, stopwatch.Elapsed);
             return RemuxOutcome.CanceledResult;
         }
 
+        cliLog?.Finish(exitCode, stopwatch.Elapsed);
         progress?.Report(100);
         return ClassifyRemux(file, episodeLabel, exitCode, stdout, stderr);
     }
@@ -236,7 +260,10 @@ public sealed class MkvMergeRunner
         return string.Join("\n", parts);
     }
 
-    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunAsync(string exe, IReadOnlyList<string> arguments, IProgress<int>? progress, CancellationToken cancellationToken)
+    private static Task<(int ExitCode, string Stdout, string Stderr)> RunAsync(string exe, IReadOnlyList<string> arguments, IProgress<int>? progress, CancellationToken cancellationToken)
+        => RunAsync(exe, arguments, progress, cancellationToken, cliLog: null);
+
+    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunAsync(string exe, IReadOnlyList<string> arguments, IProgress<int>? progress, CancellationToken cancellationToken, MuxCliLog? cliLog)
     {
         cancellationToken.ThrowIfCancellationRequested();
         var psi = new ProcessStartInfo(exe)
@@ -272,6 +299,7 @@ public sealed class MkvMergeRunner
                 }
 
                 stdout.AppendLine(line);
+                cliLog?.AddLine(line);
             }
 
             await process.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
@@ -280,12 +308,14 @@ public sealed class MkvMergeRunner
         {
             KillTree(process);
             await process.WaitForExitAsync(CancellationToken.None).ConfigureAwait(false);
-            await stderrTask.ConfigureAwait(false);
+            cliLog?.AddText(await stderrTask.ConfigureAwait(false));
             DeletePartialOutput(OutputPathFromArguments(arguments));
             throw;
         }
 
-        return (process.ExitCode, stdout.ToString(), await stderrTask.ConfigureAwait(false));
+        var stderr = await stderrTask.ConfigureAwait(false);
+        cliLog?.AddText(stderr);
+        return (process.ExitCode, stdout.ToString(), stderr);
     }
 
     /// <summary>Yields stdout lines terminated by '\n', '\r\n', or a bare '\r'.</summary>
