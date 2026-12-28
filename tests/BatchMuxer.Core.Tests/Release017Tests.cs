@@ -80,13 +80,14 @@ public class Release017Tests
     }
 
     [Fact]
-    public void NamedForcedSubtitle_KeepsItsName()
+    public void NamedForcedSubtitle_IsRenamedToForced()
     {
         var plan = Plan(Source(Sub(2, "English (Forced)", forced: true)));
         var sub = Assert.Single(plan.After, t => t.SourceId == 2);
         Assert.Equal(SubtitleCategory.Forced, sub.Category);
-        Assert.Equal("English (Forced)", sub.Name);
+        Assert.Equal("Forced", sub.Name);
         Assert.True(sub.Forced);
+        Assert.True(HasArgPair(plan.MkvMergeArguments, "--track-name", "2:Forced"));
     }
 
     [Fact]

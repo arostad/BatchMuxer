@@ -41,6 +41,9 @@ public sealed class CompareRow
     /// <summary>Dimmed for dropped tracks, whose After cell is an empty slot.</summary>
     public double AfterOpacity { get; init; } = 1.0;
 
+    /// <summary>Dimmed on the Before side when the track or Chapters row is unchecked (dropped).</summary>
+    public double BeforeOpacity { get; init; } = 1.0;
+
     /// <summary>Source track id of the Before track; -1 for message rows.</summary>
     public int SourceId { get; init; } = -1;
 
@@ -81,6 +84,7 @@ public sealed class CompareRow
             AfterHeader = kept ? label : "—",
             AfterDetail = kept ? string.Empty : "Dropped",
             AfterOpacity = kept ? 1.0 : 0.45,
+            BeforeOpacity = kept ? 1.0 : 0.45,
             IsKept = kept,
             CheckBoxVisibility = Visibility.Visible,
             IsChaptersRow = true,
@@ -99,6 +103,7 @@ public sealed class CompareRow
                 AfterHeader = "—",
                 AfterDetail = "Dropped",
                 AfterOpacity = 0.45,
+                BeforeOpacity = 0.45,
                 SourceId = row.Before.SourceId,
                 IsKept = false,
                 CheckBoxVisibility = Visibility.Visible,
@@ -1818,14 +1823,14 @@ public partial class MainWindow : Window
 
         if (string.IsNullOrWhiteSpace(Rules.Naming.ShowName))
         {
-            await ShowMessageAsync("MUX Files", "Enter the show name first.");
+            await ShowMessageAsync("Start Multiplexing", "Enter the show name first.");
             return;
         }
 
         var missing = _episodes.Where(i => i.Source.Season is null || i.Source.Episode is null).ToList();
         if (missing.Count > 0)
         {
-            await ShowMessageAsync("MUX Files", "Could not read a season/episode number from: " + string.Join(", ", missing.Select(m => m.Source.ReleaseName)));
+            await ShowMessageAsync("Start Multiplexing", "Could not read a season/episode number from: " + string.Join(", ", missing.Select(m => m.Source.ReleaseName)));
             return;
         }
 
@@ -2026,19 +2031,46 @@ public partial class MainWindow : Window
 
         StatusBarMessageText.Text = summaryText;
 
+        var errorCount = result.Issues.Count(i => i.Severity == MuxIssueSeverity.Error);
+        var warningCount = result.Issues.Count - errorCount;
+
         if (result.Canceled)
         {
+            var notCompleted = Math.Max(0, result.TotalFiles - result.Done);
+            await ShowMuxResultAsync(
+                "\uE946",
+                null,
+                "Multiplexing canceled",
+                $"Completed {result.Done} of {result.TotalFiles} {Files(result.TotalFiles)}; {notCompleted} canceled.");
             return;
         }
 
         if (result.Issues.Count > 0)
         {
-            var errors = result.Issues.Count(i => i.Severity == MuxIssueSeverity.Error);
-            var warnings = result.Issues.Count - errors;
             var episodes = result.Issues.Select(i => i.FilePath).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-            var title = errors > 0 ? "BatchMuxer: mux finished with errors" : "BatchMuxer: mux finished with warnings";
-            var body = $"{episodes} episode{(episodes == 1 ? "" : "s")}: {errors} error{(errors == 1 ? "" : "s")}, {warnings} warning{(warnings == 1 ? "" : "s")}. Open the Job Queue tab to review.";
+            var title = errorCount > 0 ? "BatchMuxer: mux finished with errors" : "BatchMuxer: mux finished with warnings";
+            var body = $"{episodes} episode{(episodes == 1 ? "" : "s")}: {errorCount} error{(errorCount == 1 ? "" : "s")}, {warningCount} warning{(warningCount == 1 ? "" : "s")}. Open the Job Queue tab to review.";
             DesktopNotifier.Show(title, body);
+
+            // The issue banner stays until the user clicks Acknowledge; this dialog does not clear it.
+            if (errorCount > 0)
+            {
+                var failed = result.Issues.Where(i => i.Severity == MuxIssueSeverity.Error).Select(i => i.FilePath).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+                await ShowMuxResultAsync(
+                    "\uEA39",
+                    ColorHelper.FromArgb(255, 0xEF, 0x44, 0x44),
+                    "Multiplexing finished with errors",
+                    $"{result.Done} of {result.TotalFiles} {Files(result.TotalFiles)} multiplexed successfully. {failed} failed. Review the details, then click Acknowledge.");
+            }
+            else
+            {
+                await ShowMuxResultAsync(
+                    "\uE7BA",
+                    ColorHelper.FromArgb(255, 0xF5, 0x9E, 0x0B),
+                    "Multiplexing completed with warnings",
+                    $"{result.Done} of {result.TotalFiles} {Files(result.TotalFiles)} multiplexed. {warningCount} warning{(warningCount == 1 ? "" : "s")}. Review the details, then click Acknowledge.");
+            }
+
             return;
         }
 
@@ -2047,7 +2079,55 @@ public partial class MainWindow : Window
             return;
         }
 
-        await ShowMessageAsync("MUX Files", summaryText.Replace("Done. ", string.Empty));
+        var successBody = result.Done == 1
+            ? "1 file multiplexed successfully."
+            : $"All {result.Done} files multiplexed successfully.";
+        await ShowMuxResultAsync("\uE73E", ColorHelper.FromArgb(255, 0x22, 0xC5, 0x5E), "Multiplexing complete!", successBody);
+    }
+
+    private static string Files(int count) => count == 1 ? "file" : "files";
+
+    /// <summary>Post-mux result dialog: status icon beside the title, summary below, OK to close.</summary>
+    private async Task ShowMuxResultAsync(string glyph, Windows.UI.Color? iconColor, string title, string message)
+    {
+        var icon = new FontIcon
+        {
+            Glyph = glyph,
+            FontSize = 24,
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        if (iconColor is { } color)
+        {
+            icon.Foreground = new SolidColorBrush(color);
+        }
+
+        var header = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+        header.Children.Add(icon);
+        header.Children.Add(new TextBlock
+        {
+            Text = title,
+            VerticalAlignment = VerticalAlignment.Center,
+            TextWrapping = TextWrapping.Wrap,
+            FontSize = 20,
+            FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+        });
+
+        var dialog = new ContentDialog
+        {
+            Title = header,
+            Content = new TextBlock { Text = message, TextWrapping = TextWrapping.Wrap },
+            CloseButtonText = "OK",
+            XamlRoot = RootGrid.XamlRoot,
+            RequestedTheme = RootGrid.ActualTheme,
+        };
+        try
+        {
+            await dialog.ShowAsync();
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            // Another dialog is open; the message is not worth crashing the app.
+        }
     }
 
     private void ReportIssues(IReadOnlyList<MuxIssue> issues, string stage)

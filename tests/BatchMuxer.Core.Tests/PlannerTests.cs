@@ -161,7 +161,7 @@ public class PlannerTests
             Sub(5, "SubRip/SRT", "eng", "English (Forced)"));
 
         Assert.Equal(new[] { 5, 4, 3, 2 }, plan.After.Where(t => t.Type == "subtitles").Select(t => t.SourceId).ToArray());
-        Assert.Equal(new string?[] { "English (Forced)", null, "SDH", "Notes About Nothing" }, plan.After.Where(t => t.Type == "subtitles").Select(t => t.Name).ToArray());
+        Assert.Equal(new string?[] { "Forced", null, "SDH", "Notes About Nothing" }, plan.After.Where(t => t.Type == "subtitles").Select(t => t.Name).ToArray());
     }
 
     [Fact]

@@ -254,11 +254,10 @@ public static class TrackPlanner
                 {
                     case SubtitleCategory.Forced:
                         forcedFlag = true;
-                        // An unnamed subtitle marked forced is labeled "Forced"; named forced tracks keep their name.
-                        if (string.IsNullOrWhiteSpace(p.TrackName))
-                        {
-                            name = "Forced";
-                        }
+                        // Every kept Forced English subtitle is labeled "Forced", named or not
+                        // ("English (Forced)", "Forced English", "English (Forced) | SRT").
+                        // An explicit After-side rename is applied afterwards and still wins.
+                        name = "Forced";
                         break;
                     case SubtitleCategory.Standard:
                         name = string.IsNullOrWhiteSpace(config.StandardSubtitleName) ? null : config.StandardSubtitleName.Trim();
@@ -309,6 +308,8 @@ public static class TrackPlanner
                 OutputIndex = i,
             });
         }
+
+        EnsureDefaultFlags(source, after);
 
         var before = source.Tracks.Select(t =>
         {
@@ -422,6 +423,12 @@ public static class TrackPlanner
             {
                 args.Add("--track-name");
                 args.Add($"{id}:{a.Name ?? string.Empty}");
+            }
+
+            if (a.Default != (src.DefaultTrack ?? false))
+            {
+                args.Add("--default-track-flag");
+                args.Add($"{id}:{(a.Default ? "yes" : "no")}");
             }
 
             if (a.Type == "subtitles")
@@ -597,6 +604,58 @@ public static class TrackPlanner
     public const string NamedExtraDropReason = "named extra subtitle (not in custom rules)";
     public const string ManualDropReason = "manually excluded";
 
+
+
+    /// <summary>
+    /// When no kept video track is default, the first kept video track becomes default.
+    /// Same for kept audio. An existing kept default is left alone. Subtitle defaults are not changed.
+    /// </summary>
+    private static void EnsureDefaultFlags(MkvIdentification source, List<PlannedTrack> after)
+    {
+        EnsureDefaultForType(source, after, "video");
+        EnsureDefaultForType(source, after, "audio");
+    }
+
+    private static void EnsureDefaultForType(MkvIdentification source, List<PlannedTrack> after, string type)
+    {
+        var kept = after
+            .Where(a => a.Type == type && a.Status == TrackStatus.Kept)
+            .OrderBy(a => a.OutputIndex)
+            .ToList();
+        if (kept.Count == 0 || kept.Any(a => a.Default))
+        {
+            return;
+        }
+
+        var target = kept[0];
+        var index = after.IndexOf(target);
+        var srcDefault = source.Tracks.First(t => t.Id == target.SourceId).Properties.DefaultTrack ?? false;
+        var changes = target.Changes;
+        if (!srcDefault)
+        {
+            changes |= TrackChange.FlagChanged;
+        }
+
+        after[index] = new PlannedTrack
+        {
+            SourceId = target.SourceId,
+            Type = target.Type,
+            Codec = target.Codec,
+            Language = target.Language,
+            Name = target.Name,
+            Default = true,
+            Forced = target.Forced,
+            HearingImpaired = target.HearingImpaired,
+            Commentary = target.Commentary,
+            Original = target.Original,
+            AudioChannels = target.AudioChannels,
+            Status = target.Status,
+            Changes = changes,
+            Category = target.Category,
+            DropReason = target.DropReason,
+            OutputIndex = target.OutputIndex,
+        };
+    }
 
     /// <summary>
     /// After-pane renames, keyed by source track id. A blank value clears the output track name.

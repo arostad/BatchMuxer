@@ -145,7 +145,10 @@
                 <ListView Grid.Row="1" x:Name="EpisodeList" SelectionChanged="EpisodeList_SelectionChanged" SelectionMode="Single">
                     <ListView.ItemTemplate>
                         <DataTemplate>
-                            <TextBlock Text="{Binding Display}" TextWrapping="Wrap" />
+                            <!-- Faint divider under each episode so wrapped filenames stay visually separate. Transparent background keeps hover/selection highlight visible. -->
+                            <Border BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Padding="0,6" Background="Transparent" HorizontalAlignment="Stretch">
+                                <TextBlock Text="{Binding Display}" TextWrapping="Wrap" />
+                            </Border>
                         </DataTemplate>
                     </ListView.ItemTemplate>
                 </ListView>
@@ -212,7 +215,7 @@
                                         <CheckBox Grid.Column="0" MinWidth="0" Padding="4,0,0,0" Margin="0" VerticalAlignment="Center"
                                                   IsChecked="{Binding IsKept, Mode=OneWay}" Visibility="{Binding CheckBoxVisibility}"
                                                   Click="BeforeKeep_Click" ToolTipService.ToolTip="Keep this track in the output" />
-                                        <StackPanel Grid.Column="1" Padding="4,0,0,0">
+                                        <StackPanel Grid.Column="1" Padding="4,0,0,0" Opacity="{Binding BeforeOpacity}">
                                             <TextBlock Text="{Binding BeforeHeader}" FontWeight="SemiBold" TextWrapping="Wrap" />
                                             <TextBlock Text="{Binding BeforeDetail}" Opacity="0.8" TextWrapping="Wrap" />
                                         </StackPanel>
