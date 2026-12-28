@@ -931,18 +931,23 @@ public partial class MainWindow : Window
 
     private static (TextBlock Header, TextBox Box)? RenameEditors(DependencyObject start)
     {
-        var grid = start as Grid ?? VisualTreeHelper.GetParent(start) as Grid;
-        while (grid is not null && (grid.Children.Count < 1 || grid.Children[0] is not StackPanel))
+        // The pencil is a sibling of the StackPanel; the TextBox is inside it.
+        // Walk ancestors so cancel/commit from the TextBox can restore the header.
+        DependencyObject? current = start;
+        while (current is not null)
         {
-            grid = VisualTreeHelper.GetParent(grid) as Grid;
+            if (current is Grid grid && grid.Children.Count > 0 && grid.Children[0] is StackPanel panel
+                && panel.Children.Count >= 2
+                && panel.Children[0] is TextBlock header
+                && panel.Children[1] is TextBox box)
+            {
+                return (header, box);
+            }
+
+            current = VisualTreeHelper.GetParent(current);
         }
 
-        if (grid?.Children[0] is not StackPanel panel || panel.Children.Count < 2)
-        {
-            return null;
-        }
-
-        return panel.Children[0] is TextBlock header && panel.Children[1] is TextBox box ? (header, box) : null;
+        return null;
     }
 
     private void AfterRename_Click(object sender, RoutedEventArgs e)
@@ -1352,8 +1357,8 @@ public partial class MainWindow : Window
         }
 
         return theme == ElementTheme.Dark
-            ? new SolidColorBrush(Windows.UI.Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF))
-            : new SolidColorBrush(Windows.UI.Color.FromArgb(0x12, 0x00, 0x00, 0x00));
+            ? new SolidColorBrush(Windows.UI.Color.FromArgb(0x08, 0xFF, 0xFF, 0xFF))
+            : new SolidColorBrush(Windows.UI.Color.FromArgb(0x06, 0x00, 0x00, 0x00));
     }
 
     private void RefreshEpisodeStripes()

@@ -143,14 +143,15 @@
                 <ListView Grid.Row="1" x:Name="EpisodeList" SelectionChanged="EpisodeList_SelectionChanged" SelectionMode="Single"
                          >
                     <ListView.ItemContainerStyle>
-                        <Style TargetType="ListViewItem">
+                        <Style TargetType="ListViewItem" BasedOn="{StaticResource DefaultListViewItemStyle}">
                             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
                             <Setter Property="Padding" Value="0" />
+                            <Setter Property="Background" Value="{Binding RowBackground}" />
                         </Style>
                     </ListView.ItemContainerStyle>
                     <ListView.ItemTemplate>
                         <DataTemplate>
-                            <Border Padding="12,6" Background="{Binding RowBackground}">
+                            <Border Padding="12,6">
                                 <TextBlock Text="{Binding Display}" TextWrapping="Wrap" />
                             </Border>
                         </DataTemplate>

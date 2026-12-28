@@ -12,7 +12,7 @@ permissions:
 
 env:
   # Release version used in the installer / portable file names.
-  RELEASE_VERSION: 0.1.7
+  RELEASE_VERSION: 0.1.8
 
 jobs:
   build:
