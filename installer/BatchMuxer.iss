@@ -1,10 +1,10 @@
 ; BatchMuxer per-user installer (Inno Setup 6).
 ; Built from the already-signed self-contained win-x64 publish folder:
-;   ISCC.exe /DMyAppVersion=0.1.11 /DPublishDir=<signed publish folder> /DOutputDir=<folder> installer\BatchMuxer.iss
+;   ISCC.exe /DMyAppVersion=0.1.12 /DPublishDir=<signed publish folder> /DOutputDir=<folder> installer\BatchMuxer.iss
 ; No admin: installs to %LOCALAPPDATA%\Programs\BatchMuxer and writes only HKCU.
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.1.11"
+  #define MyAppVersion "0.1.12"
 #endif
 #ifndef PublishDir
   #define PublishDir "..\artifacts\publish"

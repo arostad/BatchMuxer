@@ -141,13 +141,32 @@
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
                 </Grid.RowDefinitions>
-                <TextBlock Text="Episodes" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" MinWidth="0" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="Input Episode Files" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    <Button Grid.Column="1" x:Name="ClearEpisodesButton" Content="Clear" Click="ClearEpisodes_Click" IsEnabled="False"
+                            Padding="10,2" MinHeight="0" MinWidth="0" Margin="4,0,0,0" VerticalAlignment="Center"
+                            ToolTipService.ToolTip="Clear the loaded episode list" />
+                </Grid>
                 <ListView Grid.Row="1" x:Name="EpisodeList" SelectionChanged="EpisodeList_SelectionChanged" SelectionMode="Single">
                     <ListView.ItemTemplate>
                         <DataTemplate>
                             <!-- Faint divider under each episode so wrapped filenames stay visually separate. Transparent background keeps hover/selection highlight visible. -->
                             <Border BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}" BorderThickness="0,0,0,1" Padding="0,6" Background="Transparent" HorizontalAlignment="Stretch">
-                                <TextBlock Text="{Binding Display}" TextWrapping="Wrap" />
+                                <Grid ColumnSpacing="6">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="*" MinWidth="0" />
+                                    </Grid.ColumnDefinitions>
+                                    <!-- Include this episode in the job; unchecked episodes are dimmed and skipped. -->
+                                    <CheckBox Grid.Column="0" MinWidth="0" Padding="0" Margin="0" VerticalAlignment="Center"
+                                              IsChecked="{Binding IsIncluded, Mode=OneWay}" Click="EpisodeInclude_Click"
+                                              ToolTipService.ToolTip="Include this episode when multiplexing" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Display}" TextWrapping="Wrap" VerticalAlignment="Center" Opacity="{Binding IncludeOpacity}" />
+                                </Grid>
                             </Border>
                         </DataTemplate>
                     </ListView.ItemTemplate>

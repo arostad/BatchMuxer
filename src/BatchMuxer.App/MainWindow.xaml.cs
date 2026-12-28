@@ -15,8 +15,31 @@ using WinRT.Interop;
 
 namespace BatchMuxer.App;
 
-public sealed class EpisodeItem
+public sealed class EpisodeItem : System.ComponentModel.INotifyPropertyChanged
 {
+    private bool _isIncluded = true;
+
+    /// <summary>Checked by default; unchecked episodes are dimmed and left out of the multiplex job.</summary>
+    public bool IsIncluded
+    {
+        get => _isIncluded;
+        set
+        {
+            if (_isIncluded == value)
+            {
+                return;
+            }
+
+            _isIncluded = value;
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(IsIncluded)));
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(IncludeOpacity)));
+        }
+    }
+
+    /// <summary>Dimmed like an unchecked Before row when the episode is excluded.</summary>
+    public double IncludeOpacity => _isIncluded ? 1.0 : 0.45;
+
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
     public required EpisodeSource Source { get; init; }
     public MkvIdentification? Probe { get; set; }
     public EpisodeMuxPlan? Plan { get; set; }
@@ -413,7 +436,7 @@ public partial class MainWindow : Window
 
             if (_scan is not null)
             {
-                MuxButton.IsEnabled = _episodes.Any(i => i.Probe is not null)
+                MuxButton.IsEnabled = IncludedEpisodes().Any(i => i.Probe is not null)
                     && !_busy
                     && MkvMergeLocator.Resolve(_settings.MkvMergePathOverride).Found;
             }
@@ -596,12 +619,12 @@ public partial class MainWindow : Window
                 EpisodeList.SelectedIndex = 0;
             }
 
-            MuxButton.IsEnabled = _episodes.Any(i => i.Probe is not null) && mkvmerge is not null;
         }
         finally
         {
-            SetScanningState(false, _episodes.Count > 0 ? $"Loaded {_episodes.Count} episode{(_episodes.Count == 1 ? "" : "s")}" : "Ready");
+            SetScanningState(false, LoadedEpisodesStatus());
             _busy = false;
+            UpdateEpisodeInclusionUi();
         }
 
         if (loaded && _scan is not null && !MkvMergeLocator.Resolve(_settings.MkvMergePathOverride).Found)
@@ -1384,6 +1407,105 @@ public partial class MainWindow : Window
 
     private void EpisodeList_SelectionChanged(object sender, SelectionChangedEventArgs e) => ShowSelected();
 
+    /// <summary>Checked episodes in list order; unchecked episodes are skipped by the multiplex job.</summary>
+    private List<EpisodeItem> IncludedEpisodes() =>
+        EpisodeInclusion.IncludedInOrder(_episodes, e => e.IsIncluded);
+
+    private string LoadedEpisodesStatus()
+    {
+        if (_episodes.Count == 0)
+        {
+            return "Ready";
+        }
+
+        var loaded = $"Loaded {_episodes.Count} episode{(_episodes.Count == 1 ? "" : "s")}";
+        var included = IncludedEpisodes().Count;
+        return included == _episodes.Count ? loaded : $"{loaded}, {included} checked";
+    }
+
+    /// <summary>Start Multiplexing needs a checked, readable episode; Clear needs a loaded list and no scan in progress.</summary>
+    private void UpdateEpisodeInclusionUi()
+    {
+        MuxButton.IsEnabled = !_busy
+            && IncludedEpisodes().Any(i => i.Probe is not null)
+            && MkvMergeLocator.Resolve(_settings.MkvMergePathOverride).Found;
+        ClearEpisodesButton.IsEnabled = !_scanning && (_episodes.Count > 0 || _scan is not null);
+    }
+
+    private void EpisodeInclude_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not CheckBox { DataContext: EpisodeItem item } box)
+        {
+            return;
+        }
+
+        item.IsIncluded = box.IsChecked == true;
+        UpdateEpisodeInclusionUi();
+        if (!_busy && !_scanning)
+        {
+            var included = IncludedEpisodes().Count;
+            StatusBarMessageText.Text = _episodes.Count > 0 && included == 0
+                ? "No episodes checked. Check at least one episode to multiplex."
+                : LoadedEpisodesStatus();
+        }
+    }
+
+    /// <summary>
+    /// Clears the loaded season back to the fresh startup state. Queued and running jobs in the Job Queue are untouched.
+    /// </summary>
+    private void ClearEpisodes_Click(object sender, RoutedEventArgs e)
+    {
+        if (_scanning)
+        {
+            return;
+        }
+
+        // Stop a pending IMDb lookup so it cannot refill Show or the year after the clear.
+        _imdbCts?.Cancel();
+        _imdbCts = null;
+        LookupButton.IsEnabled = true;
+        ImdbCandidatesFlyout.Items.Clear();
+        ImdbPickButton.Visibility = Visibility.Collapsed;
+
+        _episodes.Clear();
+        _scan = null;
+        _trackOverrides.Clear();
+        _chapterOverrides.Clear();
+        _trackNameOverrides.Clear();
+        EpisodeList.SelectedItem = null;
+        CompareList.ItemsSource = null;
+        SetAfterOutputHeader(null);
+
+        _loading = true;
+        _applyingAutoTag = true;
+        try
+        {
+            ShowBox.Text = string.Empty;
+            YearBox.Text = string.Empty;
+            TagBox.Text = string.Empty;
+            Rules.Naming.ShowName = string.Empty;
+            Rules.Naming.Year = null;
+            Rules.Naming.QualityTag = string.Empty;
+            Rules.Naming.OutputRootOverride = null;
+            OutputFolderBox.Text = _settings.DefaultOutputFolder ?? string.Empty;
+        }
+        finally
+        {
+            _applyingAutoTag = false;
+            _loading = false;
+        }
+
+        _autoQualityTag = null;
+        _qualityTagClearedByUser = false;
+        FolderText.Text = "Drop a season folder here";
+        UpdateOutputFolderPlaceholder();
+        UpdateEpisodeInclusionUi();
+        if (!_muxing)
+        {
+            StatusBarMessageText.Text = "Ready";
+        }
+    }
+
     private void ShowSelected()
     {
         if (EpisodeList.SelectedItem is not EpisodeItem item)
@@ -1753,7 +1875,7 @@ public partial class MainWindow : Window
         }
 
         var planned = new List<PlannedEpisodeOutput>();
-        foreach (var item in _episodes)
+        foreach (var item in IncludedEpisodes())
         {
             if (item.Source.Season is int season && item.Source.Episode is int episode && OutputPathFor(item) is { } path)
             {
@@ -1827,7 +1949,14 @@ public partial class MainWindow : Window
             return;
         }
 
-        var missing = _episodes.Where(i => i.Source.Season is null || i.Source.Episode is null).ToList();
+        var included = IncludedEpisodes();
+        if (included.Count == 0)
+        {
+            await ShowMessageAsync("Start Multiplexing", "Check at least one episode in Input Episode Files.");
+            return;
+        }
+
+        var missing = included.Where(i => i.Source.Season is null || i.Source.Episode is null).ToList();
         if (missing.Count > 0)
         {
             await ShowMessageAsync("Start Multiplexing", "Could not read a season/episode number from: " + string.Join(", ", missing.Select(m => m.Source.ReleaseName)));
@@ -1846,7 +1975,7 @@ public partial class MainWindow : Window
         var cts = new CancellationTokenSource();
         _muxCts = cts;
         var scan = _scan;
-        var items = _episodes.Select(i => new SeasonMuxItem
+        var items = IncludedEpisodes().Select(i => new SeasonMuxItem
         {
             Source = i.Source,
             EpisodeLabel = i.Label,
@@ -1998,7 +2127,7 @@ public partial class MainWindow : Window
             cts.Dispose();
             _muxing = false;
             _busy = false;
-            MuxButton.IsEnabled = _episodes.Any(i => i.Probe is not null);
+            MuxButton.IsEnabled = IncludedEpisodes().Any(i => i.Probe is not null);
             SetMuxButtonRunning(false);
         }
 
