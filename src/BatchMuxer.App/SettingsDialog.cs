@@ -181,6 +181,7 @@ public sealed class SettingsDialog
         _dialog.Resources["ContentDialogMaxWidth"] = 760.0;
         _dialog.Resources["ContentDialogMinWidth"] = 560.0;
         _dialog.PrimaryButtonClick += OnSaveClick;
+        _dialog.Closed += (_, _) => _depCts.Cancel();
 
         LoadDraftIntoControls();
     }
@@ -451,7 +452,6 @@ public sealed class SettingsDialog
             _depLink));
         panel.Loaded += (_, _) => ApplyDependencyColors();
         panel.ActualThemeChanged += (_, _) => ApplyDependencyColors();
-        _dialog.Closed += (_, _) => _depCts.Cancel();
         _ = RefreshDependencyAsync();
         return panel;
     }
@@ -500,7 +500,7 @@ public sealed class SettingsDialog
     /// <summary>Green/red detection status, blue download link, and update notice colors for the current Light/Dark theme.</summary>
     private void ApplyDependencyColors()
     {
-        var dark = (_depStatus.XamlRoot is null ? _dialog.RequestedTheme : _depStatus.ActualTheme) == ElementTheme.Dark;
+        var dark = (_depStatus.XamlRoot is null ? _currentTheme() : _depStatus.ActualTheme) == ElementTheme.Dark;
         _depStatus.Foreground = _depFound
             ? (dark ? Rgb(0x6C, 0xCB, 0x5F) : Rgb(0x2E, 0x7D, 0x32))
             : (dark ? Rgb(0xFF, 0x99, 0xA4) : Rgb(0xC4, 0x2B, 0x1C));

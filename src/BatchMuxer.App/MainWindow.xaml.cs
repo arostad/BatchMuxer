@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage;
 using Windows.Storage.Pickers;
@@ -24,6 +25,9 @@ public sealed class EpisodeItem
     public string Label => EpisodeItem.LabelFor(Source);
 
     public string Display => EpisodeLabels.Format(Source.Season, Source.Episode, Source.EpisodeEnd, Source.ReleaseName, "  ");
+
+    /// <summary>Subtle zebra background for the Episodes list; transparent on even rows.</summary>
+    public Brush RowBackground { get; set; } = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
 
     public static string LabelFor(EpisodeSource source) =>
         EpisodeLabels.Format(source.Season, source.Episode, source.EpisodeEnd, source.ReleaseName);
@@ -50,6 +54,14 @@ public sealed class CompareRow
     public bool IsKept { get; init; }
 
     public Visibility CheckBoxVisibility { get; init; } = Visibility.Collapsed;
+
+    /// <summary>True for a kept output track, which can be renamed on the After side.</summary>
+    public bool CanRename { get; init; }
+
+    public Visibility RenameVisibility => CanRename ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>Planned output track name; null or empty when the output track is unnamed.</summary>
+    public string? OutputName { get; init; }
 
     public static CompareRow Message(string header, string detail) => new()
     {
@@ -103,6 +115,8 @@ public sealed class CompareRow
             SourceId = row.Before.SourceId,
             IsKept = true,
             CheckBoxVisibility = Visibility.Visible,
+            CanRename = true,
+            OutputName = after.Name,
         };
     }
 
@@ -144,6 +158,7 @@ public partial class MainWindow : Window
         Title = "BatchMuxer";
 
         EpisodeList.ItemsSource = _episodes;
+        EpisodeList.ActualThemeChanged += (_, _) => RefreshEpisodeStripes();
         CustomRulesList.ItemsSource = _customRules;
         JobQueueList.ItemsSource = _jobQueue;
 
@@ -500,6 +515,7 @@ public partial class MainWindow : Window
         _episodes.Clear();
         _trackOverrides.Clear();
         _chapterOverrides.Clear();
+        _trackNameOverrides.Clear();
         CompareList.ItemsSource = null;
         SetAfterOutputHeader(null);
         FolderText.Text = path;
@@ -569,6 +585,7 @@ public partial class MainWindow : Window
             }
 
             AutoFillQualityTag(_scan);
+            RefreshEpisodeStripes();
             ReplanAll();
             if (_episodes.Count > 0)
             {
@@ -893,6 +910,228 @@ public partial class MainWindow : Window
     }
 
 
+
+    /// <summary>Per-episode After-pane track name overrides, keyed by source track id. A blank value clears the output name.</summary>
+    private readonly Dictionary<EpisodeItem, Dictionary<int, string>> _trackNameOverrides = [];
+    private bool _renameBusy;
+
+    private IReadOnlyDictionary<int, string>? NameOverridesFor(EpisodeItem item) =>
+        _trackNameOverrides.TryGetValue(item, out var map) && map.Count > 0 ? map : null;
+
+    private void SetNameOverride(EpisodeItem item, int sourceId, string name)
+    {
+        if (!_trackNameOverrides.TryGetValue(item, out var map))
+        {
+            map = [];
+            _trackNameOverrides[item] = map;
+        }
+
+        map[sourceId] = name;
+    }
+
+    private static (TextBlock Header, TextBox Box)? RenameEditors(DependencyObject start)
+    {
+        var grid = start as Grid ?? VisualTreeHelper.GetParent(start) as Grid;
+        while (grid is not null && (grid.Children.Count < 1 || grid.Children[0] is not StackPanel))
+        {
+            grid = VisualTreeHelper.GetParent(grid) as Grid;
+        }
+
+        if (grid?.Children[0] is not StackPanel panel || panel.Children.Count < 2)
+        {
+            return null;
+        }
+
+        return panel.Children[0] is TextBlock header && panel.Children[1] is TextBox box ? (header, box) : null;
+    }
+
+    private void AfterRename_Click(object sender, RoutedEventArgs e)
+    {
+        if (_muxing || _renameBusy || sender is not Button { DataContext: CompareRow row } button || !row.CanRename)
+        {
+            return;
+        }
+
+        if (RenameEditors(button) is not { } editors)
+        {
+            return;
+        }
+
+        editors.Header.Visibility = Visibility.Collapsed;
+        editors.Box.Visibility = Visibility.Visible;
+        editors.Box.Text = row.OutputName ?? string.Empty;
+        editors.Box.Focus(FocusState.Programmatic);
+        editors.Box.SelectAll();
+    }
+
+    private async void AfterName_KeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (sender is not TextBox box)
+        {
+            return;
+        }
+
+        if (e.Key == Windows.System.VirtualKey.Escape)
+        {
+            e.Handled = true;
+            CancelRenameEdit(box);
+            return;
+        }
+
+        if (e.Key == Windows.System.VirtualKey.Enter)
+        {
+            e.Handled = true;
+            await CommitRenameAsync(box);
+        }
+    }
+
+    private async void AfterName_LostFocus(object sender, RoutedEventArgs e)
+    {
+        if (sender is TextBox { Visibility: Visibility.Visible } box)
+        {
+            await CommitRenameAsync(box);
+        }
+    }
+
+    private static void CancelRenameEdit(TextBox box)
+    {
+        box.Visibility = Visibility.Collapsed;
+        if (RenameEditors(box) is { } editors)
+        {
+            editors.Header.Visibility = Visibility.Visible;
+        }
+    }
+
+    private async Task CommitRenameAsync(TextBox box)
+    {
+        if (_renameBusy || box.Visibility != Visibility.Visible)
+        {
+            return;
+        }
+
+        if (box.DataContext is not CompareRow row || !row.CanRename)
+        {
+            CancelRenameEdit(box);
+            return;
+        }
+
+        var newName = box.Text.Trim();
+        var current = row.OutputName ?? string.Empty;
+        if (string.Equals(newName, current, StringComparison.Ordinal))
+        {
+            CancelRenameEdit(box);
+            return;
+        }
+
+        if (EpisodeList.SelectedItem is not EpisodeItem item || item.Probe is null || item.Plan is null || _muxing)
+        {
+            CancelRenameEdit(box);
+            return;
+        }
+
+        var track = item.Probe.Tracks.FirstOrDefault(t => t.Id == row.SourceId);
+        if (track is null)
+        {
+            CancelRenameEdit(box);
+            return;
+        }
+
+        _renameBusy = true;
+        try
+        {
+            var episodeIndex = _episodes.IndexOf(item);
+            var language = LanguageCodes.Normalize(track.Properties.LanguageIetf ?? track.Properties.Language);
+            var matches = TrackPlanner.FindMatchingTracksInOtherEpisodes(_episodes.Select(x => x.Probe).ToList(), episodeIndex, track, Rules)
+                .Where(match =>
+                {
+                    var other = _episodes[match.EpisodeIndex];
+                    if (other.Probe is null || other.Plan is null || !other.Plan.After.Any(a => a.SourceId == match.SourceId))
+                    {
+                        return false;
+                    }
+
+                    var candidate = other.Probe.Tracks.FirstOrDefault(t => t.Id == match.SourceId);
+                    return candidate is not null
+                        && LanguageCodes.Normalize(candidate.Properties.LanguageIetf ?? candidate.Properties.Language) == language;
+                })
+                .ToList();
+
+            var targets = new List<(EpisodeItem Episode, int SourceId)> { (item, track.Id) };
+            if (matches.Count > 0)
+            {
+                var matchedEpisodes = matches.Select(match => match.EpisodeIndex).Distinct().Count() + 1;
+                var kind = track.Type switch
+                {
+                    "subtitles" => "subtitles",
+                    "audio" => "audio",
+                    "video" => "video",
+                    _ => "tracks",
+                };
+                var label = string.IsNullOrEmpty(current) ? $"{track.Codec}, {language}" : $"\"{current}\"";
+                var action = newName.Length == 0
+                    ? $"Clear the name of {kind} {label}"
+                    : $"Rename {kind} {label} to \"{newName}\"";
+
+                await WaitForDialogSlotAsync();
+                _dialogOpen = true;
+                ContentDialogResult choice;
+                try
+                {
+                    var dialog = new ContentDialog
+                    {
+                        Title = "Apply track name across season?",
+                        Content = new TextBlock
+                        {
+                            Text = $"{action} for all {matchedEpisodes} matching episodes, or only this episode?",
+                            TextWrapping = TextWrapping.Wrap,
+                        },
+                        PrimaryButtonText = $"All matching episodes ({matchedEpisodes})",
+                        SecondaryButtonText = "Only this episode",
+                        CloseButtonText = "Cancel",
+                        DefaultButton = ContentDialogButton.Primary,
+                        XamlRoot = RootGrid.XamlRoot,
+                        RequestedTheme = RootGrid.ActualTheme,
+                    };
+                    choice = await dialog.ShowAsync();
+                }
+                catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+                {
+                    choice = ContentDialogResult.None;
+                }
+                finally
+                {
+                    _dialogOpen = false;
+                }
+
+                if (choice == ContentDialogResult.None)
+                {
+                    CancelRenameEdit(box);
+                    ShowSelected();
+                    return;
+                }
+
+                if (choice == ContentDialogResult.Primary)
+                {
+                    foreach (var match in matches)
+                    {
+                        targets.Add((_episodes[match.EpisodeIndex], match.SourceId));
+                    }
+                }
+            }
+
+            foreach (var (episode, sourceId) in targets)
+            {
+                SetNameOverride(episode, sourceId, newName);
+            }
+
+            ReplanAll();
+        }
+        finally
+        {
+            _renameBusy = false;
+        }
+    }
+
     private async Task ToggleChaptersAsync(CheckBox box, CompareRow row)
     {
         if (EpisodeList.SelectedItem is not EpisodeItem item || item.Plan is null || !HasChapters(item) || _muxing)
@@ -1062,7 +1301,7 @@ public partial class MainWindow : Window
                 continue;
             }
 
-            item.Plan = TrackPlanner.Plan(item.Probe, Rules, item.Source.InputPath, OutputPathFor(item), OverridesFor(item), ChapterOverrideFor(item));
+            item.Plan = TrackPlanner.Plan(item.Probe, Rules, item.Source.InputPath, OutputPathFor(item), OverridesFor(item), ChapterOverrideFor(item), NameOverridesFor(item));
         }
 
         ShowSelected();
@@ -1102,6 +1341,35 @@ public partial class MainWindow : Window
     {
         // Back to the default output folder from Settings, or <parent folder>\MUXED when none is set.
         OutputFolderBox.Text = _settings.DefaultOutputFolder ?? string.Empty;
+    }
+
+
+    private static Brush StripeBrush(int index, ElementTheme theme)
+    {
+        if (index % 2 == 0)
+        {
+            return new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        }
+
+        return theme == ElementTheme.Dark
+            ? new SolidColorBrush(Windows.UI.Color.FromArgb(0x1C, 0xFF, 0xFF, 0xFF))
+            : new SolidColorBrush(Windows.UI.Color.FromArgb(0x12, 0x00, 0x00, 0x00));
+    }
+
+    private void RefreshEpisodeStripes()
+    {
+        for (var i = 0; i < _episodes.Count; i++)
+        {
+            _episodes[i].RowBackground = StripeBrush(i, EpisodeList.ActualTheme);
+        }
+
+        if (EpisodeList.ItemsSource is not null)
+        {
+            var selected = EpisodeList.SelectedItem;
+            EpisodeList.ItemsSource = null;
+            EpisodeList.ItemsSource = _episodes;
+            EpisodeList.SelectedItem = selected;
+        }
     }
 
     private void EpisodeList_SelectionChanged(object sender, SelectionChangedEventArgs e) => ShowSelected();
@@ -1163,9 +1431,9 @@ public partial class MainWindow : Window
         SettingsStore.Save(_settings);
     }
 
-    private void RemoveRule_Click(object sender, RoutedEventArgs e)
+    private void RemoveRuleChip_Click(object sender, RoutedEventArgs e)
     {
-        if (CustomRulesList.SelectedItem is not string name)
+        if (sender is not FrameworkElement { DataContext: string name })
         {
             return;
         }
@@ -1543,6 +1811,7 @@ public partial class MainWindow : Window
             QualityTagOverride = EffectiveQualityTag(i),
             TrackOverrides = OverridesFor(i) is { } o ? new Dictionary<int, bool>(o) : null,
             KeepChaptersOverride = ChapterOverrideFor(i),
+            TrackNameOverrides = NameOverridesFor(i) is { } names ? new Dictionary<int, string>(names) : null,
         }).ToList();
 
         var batchRows = new List<JobQueueRowItem>(items.Count);

@@ -20,6 +20,9 @@ public sealed class SeasonMuxItem
 
     /// <summary>Before-pane chapters keep/drop override for this episode; null follows the global Include chapters setting.</summary>
     public bool? KeepChaptersOverride { get; init; }
+
+    /// <summary>After-pane track name overrides for this episode, keyed by source track id; blank clears the name.</summary>
+    public IReadOnlyDictionary<int, string>? TrackNameOverrides { get; init; }
 }
 
 public sealed class SeasonMuxResult
@@ -208,7 +211,7 @@ public sealed class SeasonMuxer
 
                     var output = ReleaseInfoWriter.EpisodeOutputPath(droppedRoot, rules.Naming, season, episode, item.Source.EpisodeEnd, item.QualityTagOverride);
                     createdDirs.EnsureCreated(Path.GetDirectoryName(output)!);
-                    var plan = TrackPlanner.Plan(item.Probe, rules, item.Source.InputPath, output, item.TrackOverrides, item.KeepChaptersOverride);
+                    var plan = TrackPlanner.Plan(item.Probe, rules, item.Source.InputPath, output, item.TrackOverrides, item.KeepChaptersOverride, item.TrackNameOverrides);
                     var fileProgress = new InlineProgress(pct =>
                     {
                         lock (sync)

@@ -125,7 +125,8 @@ public static class TrackPlanner
         string inputPath,
         string? outputPath = null,
         IReadOnlyDictionary<int, bool>? trackOverrides = null,
-        bool? keepChaptersOverride = null)
+        bool? keepChaptersOverride = null,
+        IReadOnlyDictionary<int, string>? trackNameOverrides = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(config);
@@ -253,6 +254,11 @@ public static class TrackPlanner
                 {
                     case SubtitleCategory.Forced:
                         forcedFlag = true;
+                        // An unnamed subtitle marked forced is labeled "Forced"; named forced tracks keep their name.
+                        if (string.IsNullOrWhiteSpace(p.TrackName))
+                        {
+                            name = "Forced";
+                        }
                         break;
                     case SubtitleCategory.Standard:
                         name = string.IsNullOrWhiteSpace(config.StandardSubtitleName) ? null : config.StandardSubtitleName.Trim();
@@ -329,6 +335,8 @@ public static class TrackPlanner
                 OutputIndex = planned?.OutputIndex ?? -1,
             };
         }).ToList();
+
+        ApplyTrackNameOverrides(source, after, trackNameOverrides);
 
         var attachmentsAfter = config.DropAllAttachments ? 0 : source.Attachments.Count;
         var chaptersIncluded = source.ChapterEntries > 0 && (keepChaptersOverride ?? config.IncludeChapters);
@@ -509,6 +517,12 @@ public static class TrackPlanner
             return SubtitleCategory.Forced;
         }
 
+        // An unnamed subtitle with the forced flag set is a forced track even though its name says nothing.
+        if (string.IsNullOrWhiteSpace(name) && track.Properties.ForcedTrack == true)
+        {
+            return SubtitleCategory.Forced;
+        }
+
         if (sdh.IsMatch(name) || track.Properties.FlagHearingImpaired == true)
         {
             return SubtitleCategory.Sdh;
@@ -582,6 +596,64 @@ public static class TrackPlanner
     }
     public const string NamedExtraDropReason = "named extra subtitle (not in custom rules)";
     public const string ManualDropReason = "manually excluded";
+
+
+    /// <summary>
+    /// After-pane renames, keyed by source track id. A blank value clears the output track name.
+    /// Applied after the rule-based names so a manual rename wins.
+    /// </summary>
+    private static void ApplyTrackNameOverrides(
+        MkvIdentification source,
+        List<PlannedTrack> after,
+        IReadOnlyDictionary<int, string>? overrides)
+    {
+        if (overrides is null || overrides.Count == 0)
+        {
+            return;
+        }
+
+        for (var i = 0; i < after.Count; i++)
+        {
+            var a = after[i];
+            if (!overrides.TryGetValue(a.SourceId, out var requested))
+            {
+                continue;
+            }
+
+            var newName = string.IsNullOrWhiteSpace(requested) ? null : requested.Trim();
+            var src = source.Tracks.First(t => t.Id == a.SourceId).Properties;
+            var sourceName = string.IsNullOrEmpty(src.TrackName) ? null : src.TrackName;
+            var changes = a.Changes;
+            if (!string.Equals(sourceName, newName, StringComparison.Ordinal))
+            {
+                changes |= TrackChange.Renamed;
+            }
+            else
+            {
+                changes &= ~TrackChange.Renamed;
+            }
+
+            after[i] = new PlannedTrack
+            {
+                SourceId = a.SourceId,
+                Type = a.Type,
+                Codec = a.Codec,
+                Language = a.Language,
+                Name = newName,
+                Default = a.Default,
+                Forced = a.Forced,
+                HearingImpaired = a.HearingImpaired,
+                Commentary = a.Commentary,
+                Original = a.Original,
+                AudioChannels = a.AudioChannels,
+                Status = a.Status,
+                Changes = changes,
+                Category = a.Category,
+                DropReason = a.DropReason,
+                OutputIndex = a.OutputIndex,
+            };
+        }
+    }
 
     private static bool IsForcedKeep(IReadOnlyDictionary<int, bool>? overrides, int id) =>
         overrides is not null && overrides.TryGetValue(id, out var keep) && keep;
