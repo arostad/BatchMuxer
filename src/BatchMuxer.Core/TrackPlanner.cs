@@ -124,7 +124,8 @@ public static class TrackPlanner
         MuxRuleConfig config,
         string inputPath,
         string? outputPath = null,
-        IReadOnlyDictionary<int, bool>? trackOverrides = null)
+        IReadOnlyDictionary<int, bool>? trackOverrides = null,
+        bool? keepChaptersOverride = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(config);
@@ -330,12 +331,12 @@ public static class TrackPlanner
         }).ToList();
 
         var attachmentsAfter = config.DropAllAttachments ? 0 : source.Attachments.Count;
-        var chaptersIncluded = config.IncludeChapters && source.ChapterEntries > 0;
+        var chaptersIncluded = source.ChapterEntries > 0 && (keepChaptersOverride ?? config.IncludeChapters);
         var reordered = after.Any(a => a.Changes.HasFlag(TrackChange.Reordered));
         var fastPath = after.Count == source.Tracks.Count
             && !reordered
             && attachmentsAfter == source.Attachments.Count
-            && (config.IncludeChapters || source.ChapterEntries == 0);
+            && (chaptersIncluded || source.ChapterEntries == 0);
 
         return new EpisodeMuxPlan
         {
@@ -351,11 +352,11 @@ public static class TrackPlanner
             TitleBefore = source.Container?.Properties.Title,
             TitleCleared = config.ClearContainerTitle,
             CanUseHeaderEditFastPath = fastPath,
-            MkvMergeArguments = BuildArguments(source, config, after, ordered, inputPath, outputPath),
+            MkvMergeArguments = BuildArguments(source, config, after, ordered, inputPath, outputPath, chaptersIncluded),
         };
     }
 
-    private static List<string> BuildArguments(MkvIdentification source, MuxRuleConfig config, List<PlannedTrack> after, List<MkvTrack> ordered, string inputPath, string? outputPath)
+    private static List<string> BuildArguments(MkvIdentification source, MuxRuleConfig config, List<PlannedTrack> after, List<MkvTrack> ordered, string inputPath, string? outputPath, bool chaptersIncluded)
     {
         var args = new List<string> { "--gui-mode" };
         if (outputPath is not null)
@@ -381,7 +382,8 @@ public static class TrackPlanner
             args.Add("--no-attachments");
         }
 
-        if (!config.IncludeChapters)
+        // Drop chapters when the global setting (or this episode's override) says so, and always when the file has none.
+        if (!chaptersIncluded)
         {
             args.Add("--no-chapters");
         }

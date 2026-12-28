@@ -43,6 +43,9 @@ public sealed class CompareRow
     /// <summary>Source track id of the Before track; -1 for message rows.</summary>
     public int SourceId { get; init; } = -1;
 
+    /// <summary>True for the Chapters row shown at the bottom of the comparison.</summary>
+    public bool IsChaptersRow { get; init; }
+
     /// <summary>Checked when the track is kept in the plan.</summary>
     public bool IsKept { get; init; }
 
@@ -55,6 +58,22 @@ public sealed class CompareRow
         AfterHeader = string.Empty,
         AfterDetail = string.Empty,
     };
+
+    public static CompareRow Chapters(int entries, bool kept)
+    {
+        var label = $"Chapters — {entries} {(entries == 1 ? "entry" : "entries")}";
+        return new CompareRow
+        {
+            BeforeHeader = $"{label}  —  {(kept ? "Kept" : "Dropped")}",
+            BeforeDetail = string.Empty,
+            AfterHeader = kept ? label : "—",
+            AfterDetail = kept ? string.Empty : "Dropped",
+            AfterOpacity = kept ? 1.0 : 0.45,
+            IsKept = kept,
+            CheckBoxVisibility = Visibility.Visible,
+            IsChaptersRow = true,
+        };
+    }
 
     public static CompareRow From(ComparisonRow row)
     {
@@ -480,6 +499,7 @@ public partial class MainWindow : Window
         SetScanningState(true, "Scanning season folder...");
         _episodes.Clear();
         _trackOverrides.Clear();
+        _chapterOverrides.Clear();
         CompareList.ItemsSource = null;
         SetAfterOutputHeader(null);
         FolderText.Text = path;
@@ -574,6 +594,90 @@ public partial class MainWindow : Window
             await WarnAboutDoubleEpisodesAsync();
             await WarnAboutMissingEpisodesAsync();
             await PromptNamedExtraSubtitlesAsync();
+            await WarnAboutChaptersAsync();
+        }
+    }
+
+    /// <summary>Per-episode chapters keep/drop overrides from the Before-pane Chapters checkbox or the season chapters prompt.</summary>
+    private readonly Dictionary<EpisodeItem, bool> _chapterOverrides = [];
+
+    private bool? ChapterOverrideFor(EpisodeItem item) =>
+        _chapterOverrides.TryGetValue(item, out var keep) ? keep : null;
+
+    private static bool HasChapters(EpisodeItem item) => item.Probe is { ChapterEntries: > 0 };
+
+    private static string ChapterEpisodeLabel(EpisodeItem item) =>
+        item.Source.Season is int s && item.Source.Episode is int e
+            ? EpisodeNumberParser.Token(s, e, item.Source.EpisodeEnd)
+            : item.Source.ReleaseName;
+
+    /// <summary>
+    /// After a season loads with Include chapters on, warn when chapters are missing from some or all episodes.
+    /// When chapters are inconsistent, offer to drop them from the whole season (without changing the global setting).
+    /// </summary>
+    private async Task WarnAboutChaptersAsync()
+    {
+        if (!Rules.IncludeChapters)
+        {
+            return;
+        }
+
+        var readable = _episodes.Where(e => e.Probe is not null).ToList();
+        var report = SeasonChapterCheck.Classify(readable.Select(e => (ChapterEpisodeLabel(e), e.Probe!.ChapterEntries)));
+        if (report.Status == SeasonChapterStatus.AllPresent)
+        {
+            return;
+        }
+
+        await WaitForDialogSlotAsync();
+        _dialogOpen = true;
+        ContentDialogResult result;
+        try
+        {
+            var inconsistent = report.Status == SeasonChapterStatus.Inconsistent;
+            var dialog = new ContentDialog
+            {
+                Title = inconsistent ? "Chapters missing from some episodes" : "No chapters found",
+                Content = new TextBlock
+                {
+                    Text = inconsistent
+                        ? report.BuildInconsistentText()
+                        : $"None of the {report.TotalEpisodes} loaded episode{(report.TotalEpisodes == 1 ? "" : "s")} contain{(report.TotalEpisodes == 1 ? "s" : "")} chapters.",
+                    TextWrapping = TextWrapping.Wrap,
+                },
+                XamlRoot = RootGrid.XamlRoot,
+                RequestedTheme = RootGrid.ActualTheme,
+            };
+            if (inconsistent)
+            {
+                dialog.PrimaryButtonText = "Drop chapters for this season";
+                dialog.CloseButtonText = "Keep chapters where present";
+                dialog.DefaultButton = ContentDialogButton.Close;
+            }
+            else
+            {
+                dialog.CloseButtonText = "OK";
+            }
+
+            result = await dialog.ShowAsync();
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+            return;
+        }
+        finally
+        {
+            _dialogOpen = false;
+        }
+
+        if (report.Status == SeasonChapterStatus.Inconsistent && result == ContentDialogResult.Primary)
+        {
+            foreach (var episode in _episodes)
+            {
+                _chapterOverrides[episode] = false;
+            }
+
+            ReplanAll();
         }
     }
 
@@ -688,10 +792,17 @@ public partial class MainWindow : Window
 
     private async void BeforeKeep_Click(object sender, RoutedEventArgs e)
     {
-        if (_updatingCompare || sender is not CheckBox { DataContext: CompareRow row } box || row.SourceId < 0)
+        if (_updatingCompare || sender is not CheckBox { DataContext: CompareRow row } box || (row.SourceId < 0 && !row.IsChaptersRow))
         {
             return;
         }
+
+        if (row.IsChaptersRow)
+        {
+            await ToggleChaptersAsync(box, row);
+            return;
+        }
+
 
         if (EpisodeList.SelectedItem is not EpisodeItem item || item.Probe is null || item.Plan is null || _muxing)
         {
@@ -781,6 +892,78 @@ public partial class MainWindow : Window
         ReplanAll();
     }
 
+
+    private async Task ToggleChaptersAsync(CheckBox box, CompareRow row)
+    {
+        if (EpisodeList.SelectedItem is not EpisodeItem item || item.Plan is null || !HasChapters(item) || _muxing)
+        {
+            ShowSelected();
+            return;
+        }
+
+        var keep = box.IsChecked == true;
+        if (keep == row.IsKept)
+        {
+            ShowSelected();
+            return;
+        }
+
+        var withChapters = _episodes.Where(HasChapters).ToList();
+        var targets = new List<EpisodeItem> { item };
+
+        if (withChapters.Count > 1)
+        {
+            var verb = keep ? "Keep" : "Drop";
+            await WaitForDialogSlotAsync();
+            _dialogOpen = true;
+            ContentDialogResult choice;
+            try
+            {
+                var dialog = new ContentDialog
+                {
+                    Title = "Apply chapters change across season?",
+                    Content = new TextBlock
+                    {
+                        Text = $"{verb} chapters for all {withChapters.Count} episodes with chapters, or only this episode?",
+                        TextWrapping = TextWrapping.Wrap,
+                    },
+                    PrimaryButtonText = $"All episodes with chapters ({withChapters.Count})",
+                    SecondaryButtonText = "Only this episode",
+                    CloseButtonText = "Cancel",
+                    DefaultButton = ContentDialogButton.Primary,
+                    XamlRoot = RootGrid.XamlRoot,
+                    RequestedTheme = RootGrid.ActualTheme,
+                };
+                choice = await dialog.ShowAsync();
+            }
+            catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+            {
+                choice = ContentDialogResult.None;
+            }
+            finally
+            {
+                _dialogOpen = false;
+            }
+
+            if (choice == ContentDialogResult.None)
+            {
+                ShowSelected();
+                return;
+            }
+
+            if (choice == ContentDialogResult.Primary)
+            {
+                targets = withChapters;
+            }
+        }
+
+        foreach (var episode in targets)
+        {
+            _chapterOverrides[episode] = keep;
+        }
+
+        ReplanAll();
+    }
 
     /// <summary>After a season loads, warn when a detected double episode is not close to twice a typical single episode.</summary>
     private async Task WarnAboutDoubleEpisodesAsync()
@@ -879,7 +1062,7 @@ public partial class MainWindow : Window
                 continue;
             }
 
-            item.Plan = TrackPlanner.Plan(item.Probe, Rules, item.Source.InputPath, OutputPathFor(item), OverridesFor(item));
+            item.Plan = TrackPlanner.Plan(item.Probe, Rules, item.Source.InputPath, OutputPathFor(item), OverridesFor(item), ChapterOverrideFor(item));
         }
 
         ShowSelected();
@@ -941,7 +1124,13 @@ public partial class MainWindow : Window
         _updatingCompare = true;
         try
         {
-            CompareList.ItemsSource = ComparisonRows.Build(item.Plan).Select(CompareRow.From).ToList();
+            var rows = ComparisonRows.Build(item.Plan).Select(CompareRow.From).ToList();
+            if (item.Plan.ChapterEntriesBefore > 0)
+            {
+                rows.Add(CompareRow.Chapters(item.Plan.ChapterEntriesBefore, item.Plan.ChaptersIncluded));
+            }
+
+            CompareList.ItemsSource = rows;
         }
         finally
         {
@@ -1353,6 +1542,7 @@ public partial class MainWindow : Window
             ProbeError = i.Error,
             QualityTagOverride = EffectiveQualityTag(i),
             TrackOverrides = OverridesFor(i) is { } o ? new Dictionary<int, bool>(o) : null,
+            KeepChaptersOverride = ChapterOverrideFor(i),
         }).ToList();
 
         var batchRows = new List<JobQueueRowItem>(items.Count);

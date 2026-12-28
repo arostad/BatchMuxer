@@ -137,6 +137,16 @@ public sealed class SettingsDialog
     private readonly TextBlock _depDetail = new() { TextWrapping = TextWrapping.Wrap, Opacity = 0.85 };
     private readonly TextBox _depPath = new() { Header = "mkvmerge.exe path", IsReadOnly = true };
     private int _depRefresh;
+    private readonly TextBlock _depUpdate = new() { TextWrapping = TextWrapping.Wrap, Visibility = Visibility.Collapsed };
+    private readonly HyperlinkButton _depLink = new()
+    {
+        Content = "Download MKVToolNix",
+        NavigateUri = new Uri("https://mkvtoolnix.download/"),
+        Padding = new Thickness(0, 4, 0, 4),
+    };
+    private readonly CancellationTokenSource _depCts = new();
+    private static readonly HttpClient DepHttp = new() { Timeout = TimeSpan.FromSeconds(5) };
+    private bool _depFound;
 
     public SettingsDialog(XamlRoot root, IntPtr owner, AppSettings settings, SettingsTab tab, Action<ThemePreference> applyTheme, Func<ElementTheme> currentTheme)
     {
@@ -430,21 +440,18 @@ public sealed class SettingsDialog
         buttons.Children.Add(browse);
         buttons.Children.Add(reset);
 
-        var link = new HyperlinkButton
-        {
-            Content = "Download MKVToolNix",
-            NavigateUri = new Uri("https://mkvtoolnix.download/"),
-            Padding = new Thickness(0, 4, 0, 4),
-        };
-
         var panel = new StackPanel { Spacing = 12 };
         panel.Children.Add(Card(
             SectionHeader("MKVToolNix (mkvmerge.exe)"),
             _depStatus,
             _depDetail,
+            _depUpdate,
             _depPath,
             buttons,
-            link));
+            _depLink));
+        panel.Loaded += (_, _) => ApplyDependencyColors();
+        panel.ActualThemeChanged += (_, _) => ApplyDependencyColors();
+        _dialog.Closed += (_, _) => _depCts.Cancel();
         _ = RefreshDependencyAsync();
         return panel;
     }
@@ -461,17 +468,24 @@ public sealed class SettingsDialog
         }
 
         _depPath.Text = location.Path ?? string.Empty;
+        _depFound = location.Found;
+        _depUpdate.Visibility = Visibility.Collapsed;
         if (location.Found)
         {
             _depStatus.Text = $"Found — {location.SourceText}";
-            _depStatus.ClearValue(TextBlock.ForegroundProperty);
             _depDetail.Text = version ?? "Version could not be read.";
         }
         else
         {
             _depStatus.Text = "Not found";
-            _depStatus.Foreground = (Brush)Application.Current.Resources["SystemFillColorCriticalBrush"];
             _depDetail.Text = "Install MKVToolNix, or use Browse… to point BatchMuxer at mkvmerge.exe.";
+        }
+
+        ApplyDependencyColors();
+
+        if (location.Found)
+        {
+            _ = CheckMkvToolNixUpdateAsync(token, version);
         }
 
         if (location.MissingOverride is { } missing)
@@ -479,6 +493,66 @@ public sealed class SettingsDialog
             _depDetail.Text += $"\nThe manual override is missing: {missing}"
                 + (location.Found ? " — using auto-detect instead." : ".");
         }
+    }
+
+    private static SolidColorBrush Rgb(byte r, byte g, byte b) => new(Windows.UI.Color.FromArgb(255, r, g, b));
+
+    /// <summary>Green/red detection status, blue download link, and update notice colors for the current Light/Dark theme.</summary>
+    private void ApplyDependencyColors()
+    {
+        var dark = (_depStatus.XamlRoot is null ? _dialog.RequestedTheme : _depStatus.ActualTheme) == ElementTheme.Dark;
+        _depStatus.Foreground = _depFound
+            ? (dark ? Rgb(0x6C, 0xCB, 0x5F) : Rgb(0x2E, 0x7D, 0x32))
+            : (dark ? Rgb(0xFF, 0x99, 0xA4) : Rgb(0xC4, 0x2B, 0x1C));
+        _depLink.Foreground = dark ? Rgb(0x60, 0xCD, 0xFF) : Rgb(0x00, 0x67, 0xC0);
+        if (_depUpdate.Tag is MkvToolNixUpdateStatus.Outdated)
+        {
+            _depUpdate.Foreground = dark ? Rgb(0xFC, 0xE1, 0x00) : Rgb(0x8A, 0x6D, 0x00);
+        }
+        else
+        {
+            _depUpdate.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        }
+    }
+
+    /// <summary>Non-blocking check of the latest MKVToolNix release; stays hidden when offline or unreadable.</summary>
+    private async Task CheckMkvToolNixUpdateAsync(int token, string? installedVersionText)
+    {
+        var installed = MkvToolNixUpdateChecker.ParseInstalledVersion(installedVersionText);
+        if (installed is null)
+        {
+            return;
+        }
+
+        Version? latest;
+        try
+        {
+            latest = await MkvToolNixUpdateChecker.FetchLatestAsync(DepHttp, _depCts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (token != _depRefresh || _depCts.IsCancellationRequested || latest is null)
+        {
+            return;
+        }
+
+        var status = MkvToolNixUpdateChecker.Compare(installed, latest);
+        if (status == MkvToolNixUpdateStatus.Unknown)
+        {
+            return;
+        }
+
+        var latestText = MkvToolNixUpdateChecker.Format(latest);
+        _depUpdate.Tag = status;
+        _depUpdate.Text = status == MkvToolNixUpdateStatus.Outdated
+            ? $"Update available: MKVToolNix v{latestText} — consider upgrading"
+            : $"Up to date (latest: v{latestText})";
+        _depUpdate.Opacity = status == MkvToolNixUpdateStatus.Outdated ? 1.0 : 0.7;
+        _depUpdate.Visibility = Visibility.Visible;
+        ApplyDependencyColors();
     }
 
     private void LoadDraftIntoControls()
