@@ -482,7 +482,12 @@ public sealed class SettingsDialog
             TextWrapping = TextWrapping.Wrap,
             Opacity = 0.8,
         }, _historyFolder, historyButtons));
-        panel.Children.Add(Card(SectionHeader("Release Info.txt"), _releaseInfoSource, dotsPanel));
+        panel.Children.Add(Card(SectionHeader("Release Info.txt"), _releaseInfoSource, dotsPanel, new TextBlock
+        {
+            Text = "BatchMuxer saves a Release Info.txt in the output season folder, listing each episode's original release name on its own line, so you can always tell which release each file came from.",
+            TextWrapping = TextWrapping.Wrap,
+            Opacity = 0.8,
+        }));
         return panel;
     }
 
