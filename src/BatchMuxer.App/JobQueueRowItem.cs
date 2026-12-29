@@ -33,6 +33,11 @@ public sealed class JobQueueRowItem : INotifyPropertyChanged
             ? Visibility.Visible
             : Visibility.Collapsed;
 
+    public Visibility SuccessIconVisibility =>
+        JobQueueLogic.IsCompletedOk(Entry)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
+
     public string Description => Entry.Description;
 
     public string Type => Entry.Type;
@@ -68,6 +73,7 @@ public sealed class JobQueueRowItem : INotifyPropertyChanged
         handler(this, new PropertyChangedEventArgs(nameof(StatusText)));
         handler(this, new PropertyChangedEventArgs(nameof(WarningIconVisibility)));
         handler(this, new PropertyChangedEventArgs(nameof(ErrorIconVisibility)));
+        handler(this, new PropertyChangedEventArgs(nameof(SuccessIconVisibility)));
         handler(this, new PropertyChangedEventArgs(nameof(Description)));
         handler(this, new PropertyChangedEventArgs(nameof(Type)));
         handler(this, new PropertyChangedEventArgs(nameof(ProgressText)));

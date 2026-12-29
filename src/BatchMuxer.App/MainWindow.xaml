@@ -385,6 +385,8 @@
                                         </Grid.ColumnDefinitions>
                                         <TextBlock Grid.Column="0" Text="{Binding StatusText}" Foreground="{Binding StatusForeground}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontSize="12" />
                                         <Grid Grid.Column="1" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <!-- Success check: static, same green as the Completed OK text -->
+                                            <Path Visibility="{Binding SuccessIconVisibility}" Width="14" Height="14" Data="M 2,7.5 L 5.5,11 L 12.5,3" Stroke="{Binding StatusForeground}" StrokeThickness="2.2" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" HorizontalAlignment="Center" VerticalAlignment="Center" />
                                             <!-- Warning triangle -->
                                             <Grid Visibility="{Binding WarningIconVisibility}" Width="15" Height="14">
                                                 <Path Data="M 7.5,0.5 L 14.5,13.5 L 0.5,13.5 Z" Fill="{ThemeResource WarningBlinkOnBrush}" />

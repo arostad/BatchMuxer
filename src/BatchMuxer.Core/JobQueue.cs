@@ -112,6 +112,12 @@ public static class JobQueueLogic
         return entry.Status == JobStatus.Failed || entry.ErrorCount > 0;
     }
 
+    public static bool IsCompletedOk(JobQueueEntry entry)
+    {
+        ArgumentNullException.ThrowIfNull(entry);
+        return entry.Status == JobStatus.CompletedOk && !HasWarning(entry) && !HasError(entry);
+    }
+
     /// <summary>
     /// Successful (Completed OK) and canceled/unfinished jobs clear on app close.
     /// Only jobs with warnings or errors persist across restarts until manually cleared.
