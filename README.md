@@ -8,9 +8,7 @@ BatchMuxer drops unwanted languages, commentary, and attachments, then names and
 
 BatchMuxer is a Windows desktop app built with WinUI 3. It matches tracks by their properties and by rules instead of track numbers, so a season still muxes correctly when one episode has an extra track.
 
-App created by [Andy Rostad](https://github.com/arostad).  Released under the [MIT License](https://github.com/arostad/BatchMuxer/blob/main/LICENSE).
-
-<br clear="all">
+App created by [Andy Rostad](https://github.com/arostad).  Released under the [MIT License](https://github.com/arostad/BatchMuxer/blob/main/LICENSE).<br clear="all">
 
 ## Features
 
