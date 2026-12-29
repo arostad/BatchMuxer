@@ -40,6 +40,10 @@ When update checks are enabled, BatchMuxer fetches `version.txt` from `batchmuxe
 - Windows 10 version 2004 (build 19041) or later, or Windows 11, x64.
 - [MKVToolNix](https://mkvtoolnix.download/) (`mkvmerge.exe`). BatchMuxer looks on `PATH` and in `C:\Program Files\MKVToolNix`, or you can point it at another copy.
 
+## Credits
+
+Multiplexing by [MKVToolNix](https://mkvtoolnix.download/) by Moritz Bunkus (GPL v2), installed separately.
+
 ## Build
 
 Requires the .NET 10 SDK.

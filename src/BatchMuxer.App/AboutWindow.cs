@@ -18,11 +18,13 @@ namespace BatchMuxer.App;
 /// <summary>About BatchMuxer window (Standards.md v0.1.63), laid out like the fleet About window.</summary>
 public sealed class AboutWindow : Window
 {
-    public const string Tagline = "Inspect, prune, rename, reorder, and remux MKV tracks across season folders.";
+    public const string Tagline = "Inspect, prune, rename, and remux MKV tracks across television season folders.";
+
+    private const string Description = "BatchMuxer drops unwanted languages, commentary, and attachments, then names and flags your subtitle tracks consistently. It reads show and episode numbers from messy release names and turns them into clean, standardized file and folder names, ready for your media server of choice, all in one pass. Every change is lossless, powered by MKVToolNix.";
 
     public const string PrivacyText = UpdateRules.PrivacyDisclaimer;
 
-    private const double ClientWidthDip = 508;
+    private const double ClientWidthDip = 540;
 
     private readonly IntPtr _owner;
     private readonly IntPtr _hwnd;
@@ -87,13 +89,16 @@ public sealed class AboutWindow : Window
         header.Children.Add(headerText);
 
         // 2. Description.
-        var description = new TextBlock
+        var description = new StackPanel { Spacing = 18, Opacity = 0.9 };
+        foreach (var paragraph in new[] { Tagline, Description })
         {
-            Text = Tagline,
-            FontSize = 14,
-            TextWrapping = TextWrapping.Wrap,
-            Opacity = 0.9,
-        };
+            description.Children.Add(new TextBlock
+            {
+                Text = paragraph,
+                FontSize = 14,
+                TextWrapping = TextWrapping.Wrap,
+            });
+        }
 
         // 3. Credits & license (no trailing period).
         var credit = new TextBlock { FontSize = 14 };
@@ -102,9 +107,14 @@ public sealed class AboutWindow : Window
         var license = new TextBlock { FontSize = 14 };
         license.Inlines.Add(new Run { Text = "Released under the " });
         license.Inlines.Add(Link("MIT License", "https://github.com/arostad/BatchMuxer/blob/main/LICENSE"));
+        var muxCredit = new TextBlock { FontSize = 14 };
+        muxCredit.Inlines.Add(new Run { Text = "Multiplexing by " });
+        muxCredit.Inlines.Add(Link("MKVToolNix", "https://mkvtoolnix.download/"));
+        muxCredit.Inlines.Add(new Run { Text = " by Moritz Bunkus (GPL v2), installed separately" });
         var credits = new StackPanel { Spacing = 6 };
         credits.Children.Add(credit);
         credits.Children.Add(license);
+        credits.Children.Add(muxCredit);
 
         // 4. Launch-check option + 5. Muted privacy disclaimer (approved wording, unchanged).
         _launchCheck.IsChecked = settings.CheckForUpdatesAtLaunch;
@@ -172,6 +182,13 @@ public sealed class AboutWindow : Window
         _root.Loaded += (_, _) =>
         {
             _chrome.SetTitleBarDark(_root.ActualTheme == ElementTheme.Dark);
+            QueueResize(recenter: true);
+            if (_xamlRoot is null && _root.XamlRoot is { } xamlRoot)
+            {
+                _xamlRoot = xamlRoot;
+                _lastScale = xamlRoot.RasterizationScale;
+                xamlRoot.Changed += OnXamlRootChanged;
+            }
             _closeButton.Focus(FocusState.Pointer);
         };
         _root.KeyDown += OnKeyDown;
@@ -259,14 +276,78 @@ public sealed class AboutWindow : Window
 
     private double Scale => GetDpiForWindow(_hwnd) / 96.0;
 
+    private XamlRoot? _xamlRoot;
+    private double _lastScale;
+    private bool _isClosed;
+
+    private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args)
+    {
+        if (sender.RasterizationScale != _lastScale)
+        {
+            _lastScale = sender.RasterizationScale;
+            QueueResize(recenter: false);
+        }
+    }
+
+    private void QueueResize(bool recenter)
+    {
+        // Measuring before the window is shown can underestimate the wrapped text.
+        var initialPosition = _appWindow.Position;
+        _root.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (_isClosed)
+            {
+                return;
+            }
+
+            ResizeToContent();
+            if (recenter && _appWindow.Position.Equals(initialPosition))
+            {
+                CenterOverOwner();
+            }
+        });
+    }
+
     private void ResizeToContent()
     {
-        var scale = Scale;
-        _root.Measure(new Windows.Foundation.Size(ClientWidthDip, double.PositiveInfinity));
-        var heightDip = Math.Ceiling(_root.DesiredSize.Height);
-        _appWindow.ResizeClient(new SizeInt32(
+        var scale = _root.XamlRoot is { RasterizationScale: > 0 } xamlRoot ? xamlRoot.RasterizationScale : Scale;
+        var available = new Windows.Foundation.Size(ClientWidthDip, double.PositiveInfinity);
+        double height = 0;
+
+        // The body includes the padding below the privacy note; the footer includes any update status.
+        foreach (var child in _root.Children)
+        {
+            InvalidateTree(child);
+            child.Measure(available);
+            height += child.DesiredSize.Height;
+        }
+
+        var size = new SizeInt32(
             (int)Math.Round(ClientWidthDip * scale),
-            (int)Math.Round(heightDip * scale)));
+            (int)Math.Ceiling(height * scale));
+        if (_appWindow.ClientSize.Width != size.Width || _appWindow.ClientSize.Height != size.Height)
+        {
+            _appWindow.ResizeClient(size);
+        }
+
+        _root.InvalidateMeasure();
+        if (_root.IsLoaded)
+        {
+            _root.UpdateLayout();
+        }
+    }
+
+    private static void InvalidateTree(UIElement element)
+    {
+        element.InvalidateMeasure();
+        var count = VisualTreeHelper.GetChildrenCount(element);
+        for (var i = 0; i < count; i++)
+        {
+            if (VisualTreeHelper.GetChild(element, i) is UIElement child)
+            {
+                InvalidateTree(child);
+            }
+        }
     }
 
     private void CenterOverOwner()
@@ -293,6 +374,12 @@ public sealed class AboutWindow : Window
 
     private void OnClosed(object sender, WindowEventArgs args)
     {
+        _isClosed = true;
+        if (_xamlRoot is not null)
+        {
+            _xamlRoot.Changed -= OnXamlRootChanged;
+            _xamlRoot = null;
+        }
         _settings.CheckForUpdatesAtLaunch = _launchCheck.IsChecked == true;
         SettingsStore.Save(_settings);
         if (_ownerDisabled)
@@ -357,6 +444,11 @@ public sealed class AboutWindow : Window
         _status.Visibility = string.IsNullOrEmpty(text) ? Visibility.Collapsed : Visibility.Visible;
         _root.DispatcherQueue.TryEnqueue(() =>
         {
+            if (_isClosed)
+            {
+                return;
+            }
+
             _root.UpdateLayout();
             ResizeToContent();
             _closeButton.Focus(FocusState.Pointer);
