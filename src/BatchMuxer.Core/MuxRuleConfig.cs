@@ -128,6 +128,9 @@ public sealed class MuxRuleConfig
 
     public bool ClearContainerTitle { get; set; } = true;
 
+    /// <summary>Name written to Forced subtitle tracks. Blank: no track name.</summary>
+    public string ForcedSubtitleName { get; set; } = "Forced";
+
     /// <summary>Name written to standard (non-forced, non-SDH) subtitle tracks. Blank: no track name.</summary>
     public string StandardSubtitleName { get; set; } = string.Empty;
 
@@ -177,6 +180,7 @@ public sealed class MuxRuleConfig
         IncludeChapters = d.IncludeChapters;
         StripGlobalTags = d.StripGlobalTags;
         ClearContainerTitle = d.ClearContainerTitle;
+        ForcedSubtitleName = d.ForcedSubtitleName;
         StandardSubtitleName = d.StandardSubtitleName;
         SdhSubtitleName = d.SdhSubtitleName;
         SetSdhHearingImpairedFlag = d.SetSdhHearingImpairedFlag;

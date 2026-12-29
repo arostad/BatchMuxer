@@ -67,6 +67,8 @@ public sealed class AppSettings
     public void NormalizeAfterLoad()
     {
         Rules ??= MuxRuleConfig.CreateDefault();
+        // Older settings don't have this value. An explicitly saved blank value means no track name.
+        Rules.ForcedSubtitleName ??= "Forced";
         if (string.IsNullOrWhiteSpace(MkvMergePathOverride) && !string.IsNullOrWhiteSpace(Rules.MkvMergePath))
         {
             MkvMergePathOverride = Rules.MkvMergePath.Trim();

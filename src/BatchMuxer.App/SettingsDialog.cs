@@ -63,6 +63,7 @@ public sealed class SettingsDraft
         target.IncludeChapters = src.IncludeChapters;
         target.StripGlobalTags = src.StripGlobalTags;
         target.ClearContainerTitle = src.ClearContainerTitle;
+        target.ForcedSubtitleName = src.ForcedSubtitleName;
         target.StandardSubtitleName = src.StandardSubtitleName;
         target.SdhSubtitleName = src.SdhSubtitleName;
         target.SetSdhHearingImpairedFlag = src.SetSdhHearingImpairedFlag;
@@ -96,6 +97,7 @@ public sealed class SettingsDraft
         IncludeChapters = r.IncludeChapters,
         StripGlobalTags = r.StripGlobalTags,
         ClearContainerTitle = r.ClearContainerTitle,
+        ForcedSubtitleName = r.ForcedSubtitleName,
         StandardSubtitleName = r.StandardSubtitleName,
         SdhSubtitleName = r.SdhSubtitleName,
         SetSdhHearingImpairedFlag = r.SetSdhHearingImpairedFlag,
@@ -137,6 +139,7 @@ public sealed class SettingsDialog
     private readonly CheckBox _stripTags = new() { Content = "Strip global tags" };
     private readonly CheckBox _clearTitle = new() { Content = "Clear container title" };
     private readonly CheckBox _preferSrt = new() { Content = "Prefer SRT over HDMV PGS when both are present" };
+    private readonly TextBox _forcedName = new() { Header = "Forced subtitle track name", PlaceholderText = "Blank: no track name" };
     private readonly TextBox _standardName = new() { Header = "Standard subtitle track name", PlaceholderText = "Blank: no track name" };
     private readonly TextBox _sdhName = new() { Header = "SDH subtitle track name", PlaceholderText = "SDH" };
     private readonly CheckBox _sdhFlag = new() { Content = "Set hearing-impaired flag on SDH subtitles" };
@@ -536,6 +539,7 @@ public sealed class SettingsDialog
             }));
         panel.Children.Add(Card(
             SectionHeader("Subtitle naming & auto-flag regexes"),
+            _forcedName,
             _standardName,
             _sdhName,
             _sdhFlag,
@@ -719,6 +723,7 @@ public sealed class SettingsDialog
         _stripTags.IsChecked = r.StripGlobalTags;
         _clearTitle.IsChecked = r.ClearContainerTitle;
         _preferSrt.IsChecked = r.PreferSrtOverPgs;
+        _forcedName.Text = r.ForcedSubtitleName;
         _standardName.Text = r.StandardSubtitleName;
         _sdhName.Text = r.SdhSubtitleName;
         _sdhFlag.IsChecked = r.SetSdhHearingImpairedFlag;
@@ -772,6 +777,7 @@ public sealed class SettingsDialog
         r.StripGlobalTags = _stripTags.IsChecked == true;
         r.ClearContainerTitle = _clearTitle.IsChecked == true;
         r.PreferSrtOverPgs = _preferSrt.IsChecked == true;
+        r.ForcedSubtitleName = _forcedName.Text.Trim();
         r.StandardSubtitleName = _standardName.Text.Trim();
         r.SdhSubtitleName = _sdhName.Text.Trim();
         r.SetSdhHearingImpairedFlag = _sdhFlag.IsChecked == true;

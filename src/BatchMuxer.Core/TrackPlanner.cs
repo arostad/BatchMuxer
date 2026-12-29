@@ -232,10 +232,10 @@ public static class TrackPlanner
                 {
                     case SubtitleCategory.Forced:
                         forcedFlag = true;
-                        // Every kept Forced English subtitle is labeled "Forced", named or not
+                        // Every kept Forced English subtitle gets the configured name ("Forced" by default), named or not
                         // ("English (Forced)", "Forced English", "English (Forced) | SRT").
-                        // An explicit After-side rename is applied afterwards and still wins.
-                        name = "Forced";
+                        // A blank setting removes the track name. An explicit After-side rename still wins.
+                        name = string.IsNullOrWhiteSpace(config.ForcedSubtitleName) ? null : config.ForcedSubtitleName.Trim();
                         break;
                     case SubtitleCategory.Standard:
                         name = string.IsNullOrWhiteSpace(config.StandardSubtitleName) ? null : config.StandardSubtitleName.Trim();
