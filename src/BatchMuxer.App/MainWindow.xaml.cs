@@ -204,6 +204,7 @@ public partial class MainWindow : Window
             ApplyStatusBarBlinkVisuals();
         };
 
+        JobQueueRowItem.Use24HourTime = _settings.Use24HourTime;
         LoadSettingsIntoUi();
         _loading = false;
         ApplyTheme(_settings.Rules.Theme);
@@ -427,6 +428,11 @@ public partial class MainWindow : Window
             var mainOutput = OutputFolderBox.Text.Trim().Trim('"');
             var followedDefault = mainOutput.Length == 0 || PathsEqual(mainOutput, previousDefaultOutput);
             dialog.Draft.ApplyTo(_settings);
+            JobQueueRowItem.Use24HourTime = _settings.Use24HourTime;
+            foreach (var queueRow in _jobQueue)
+            {
+                queueRow.NotifyChanged();
+            }
             if (followedDefault)
             {
                 _loading = true;
@@ -1322,6 +1328,20 @@ public partial class MainWindow : Window
         ReadSettingsFromUi();
     }
 
+
+    private void AppendMuxHistory(JobQueueEntry entry)
+    {
+        if (!_settings.MuxHistoryLogEnabled)
+        {
+            return;
+        }
+
+        var dir = MuxHistoryLog.ResolveDirectory(
+            _settings.MuxHistoryLogFolder,
+            AppContext.BaseDirectory,
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+        MuxHistoryLog.TryAppend(true, dir, entry, _settings.Use24HourTime);
+    }
     private void ReplanAll()
     {
         if (_scan is null)
@@ -2228,6 +2248,7 @@ public partial class MainWindow : Window
                             entry.ExitCode = issue.ExitCode;
                         }
 
+                        AppendMuxHistory(entry);
                         if (JobQueueLogic.ShouldPersistOnClose(entry))
                         {
                             JobQueueStore.Save(_jobQueue.Select(r => r.Entry));
@@ -2300,6 +2321,7 @@ public partial class MainWindow : Window
                 {
                     row.Entry.Status = JobStatus.Canceled;
                     row.Entry.DateEnded ??= DateTimeOffset.Now;
+                    AppendMuxHistory(row.Entry);
                     row.NotifyChanged();
                 }
             }
@@ -2873,7 +2895,7 @@ public partial class MainWindow : Window
         var entry = row.Entry;
         var logBox = new TextBox
         {
-            Text = JobQueueLogic.FormatJobLog(entry),
+            Text = JobQueueLogic.FormatJobLog(entry, _settings.Use24HourTime),
             IsReadOnly = true,
             AcceptsReturn = true,
             TextWrapping = TextWrapping.Wrap,
@@ -2930,7 +2952,7 @@ public partial class MainWindow : Window
         refresh.Interval = TimeSpan.FromMilliseconds(500);
         refresh.Tick += (_, _) =>
         {
-            var latest = JobQueueLogic.FormatJobLog(entry);
+            var latest = JobQueueLogic.FormatJobLog(entry, _settings.Use24HourTime);
             if (!string.Equals(latest, logBox.Text, StringComparison.Ordinal))
             {
                 logBox.Text = latest;

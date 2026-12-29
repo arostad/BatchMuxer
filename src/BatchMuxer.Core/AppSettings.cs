@@ -33,6 +33,15 @@ public sealed class AppSettings
     public int MaxConcurrentJobs { get; set; } = DefaultConcurrentJobs;
 
 
+    /// <summary>Show job timestamps with a 24-hour clock. Default false (12-hour) for new and existing users.</summary>
+    public bool Use24HourTime { get; set; }
+
+    /// <summary>Append finished jobs to the mux history log. Default off.</summary>
+    public bool MuxHistoryLogEnabled { get; set; }
+
+    /// <summary>Folder for the mux history log. Null means Logs beside the app, or the LocalAppData fallback.</summary>
+    public string? MuxHistoryLogFolder { get; set; }
+
     /// <summary>User-chosen mkvmerge.exe path. Null/empty: auto-detect.</summary>
     public string? MkvMergePathOverride { get; set; }
 

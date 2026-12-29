@@ -8,6 +8,9 @@ namespace BatchMuxer.App;
 /// <summary>Bindable row wrapper for <see cref="JobQueueEntry"/> in the Job Queue ListView.</summary>
 public sealed class JobQueueRowItem : INotifyPropertyChanged
 {
+    /// <summary>Mirrors Settings > General > Time format for every row.</summary>
+    public static bool Use24HourTime { get; set; }
+
     public JobQueueRowItem(JobQueueEntry entry)
     {
         Entry = entry;
@@ -41,15 +44,15 @@ public sealed class JobQueueRowItem : INotifyPropertyChanged
 
     public string DateAddedText => Entry.DateAdded == default
         ? string.Empty
-        : Entry.DateAdded.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture);
+        : Entry.DateAdded.ToLocalTime().ToString(Use24HourTime ? JobTimeFormat.TwentyFourHourPattern : JobTimeFormat.TwelveHourPattern, CultureInfo.InvariantCulture);
 
     public string DateStartedText => Entry.DateStarted is { } dt
-        ? dt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture)
+        ? dt.ToLocalTime().ToString(Use24HourTime ? JobTimeFormat.TwentyFourHourPattern : JobTimeFormat.TwelveHourPattern, CultureInfo.InvariantCulture)
         : string.Empty;
 
     /// <summary>Blank while the job is queued or running; set when it finishes (completed, warning, failed, or canceled).</summary>
     public string DateCompletedText => Entry.DateEnded is { } dt && Entry.Status is not (JobStatus.Pending or JobStatus.Running)
-        ? dt.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture)
+        ? dt.ToLocalTime().ToString(Use24HourTime ? JobTimeFormat.TwentyFourHourPattern : JobTimeFormat.TwelveHourPattern, CultureInfo.InvariantCulture)
         : string.Empty;
 
     public event PropertyChangedEventHandler? PropertyChanged;

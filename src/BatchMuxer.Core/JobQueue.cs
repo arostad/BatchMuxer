@@ -264,7 +264,7 @@ public static class JobQueueLogic
     };
 
     /// <summary>Full text shown by the Job Queue "View Log" popup (and copied by Copy Log) for one job.</summary>
-    public static string FormatJobLog(JobQueueEntry entry)
+    public static string FormatJobLog(JobQueueEntry entry, bool use24Hour = false)
     {
         ArgumentNullException.ThrowIfNull(entry);
         var sb = new System.Text.StringBuilder();
@@ -295,6 +295,20 @@ public static class JobQueueLogic
             sb.Append("Duration: ").Append(MuxCliLog.FormatDuration(duration)).Append('\n');
         }
 
+        if (entry.DateAdded != default)
+        {
+            sb.Append("Date added: ").Append(JobTimeFormat.Format(entry.DateAdded, use24Hour)).Append('\n');
+        }
+
+        if (entry.DateStarted is { } started)
+        {
+            sb.Append("Date started: ").Append(JobTimeFormat.Format(started, use24Hour)).Append('\n');
+        }
+
+        if (entry.DateEnded is { } ended && entry.Status is not (JobStatus.Pending or JobStatus.Running))
+        {
+            sb.Append("Date completed: ").Append(JobTimeFormat.Format(ended, use24Hour)).Append('\n');
+        }
         sb.Append('\n');
         var body = entry.LiveLog?.FormatBody() ?? entry.CliLog;
         if (!string.IsNullOrWhiteSpace(body))

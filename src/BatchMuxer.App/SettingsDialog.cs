@@ -26,6 +26,9 @@ public sealed class SettingsDraft
     public ReleaseInfoSource ReleaseInfoSource { get; set; } = ReleaseInfoSource.Auto;
     public bool ReplaceDotsInReleaseInfoFileNames { get; set; } = true;
     public string? MkvMergePathOverride { get; set; }
+    public bool Use24HourTime { get; set; }
+    public bool MuxHistoryLogEnabled { get; set; }
+    public string? MuxHistoryLogFolder { get; set; }
 
     public static SettingsDraft From(AppSettings settings) => new()
     {
@@ -37,6 +40,9 @@ public sealed class SettingsDraft
         ReleaseInfoSource = settings.ReleaseInfoSource,
         ReplaceDotsInReleaseInfoFileNames = settings.ReplaceDotsInReleaseInfoFileNames,
         MkvMergePathOverride = settings.MkvMergePathOverride,
+        Use24HourTime = settings.Use24HourTime,
+        MuxHistoryLogEnabled = settings.MuxHistoryLogEnabled,
+        MuxHistoryLogFolder = settings.MuxHistoryLogFolder,
     };
 
     public void ApplyTo(AppSettings settings)
@@ -67,6 +73,9 @@ public sealed class SettingsDraft
         settings.ReleaseInfoSource = ReleaseInfoSource;
         settings.ReplaceDotsInReleaseInfoFileNames = ReplaceDotsInReleaseInfoFileNames;
         settings.MkvMergePathOverride = MkvMergePathOverride;
+        settings.Use24HourTime = Use24HourTime;
+        settings.MuxHistoryLogEnabled = MuxHistoryLogEnabled;
+        settings.MuxHistoryLogFolder = MuxHistoryLogFolder;
         settings.Rules.MkvMergePath = MkvMergePathOverride;
     }
 
@@ -112,6 +121,9 @@ public sealed class SettingsDialog
     private readonly ComboBox _releaseInfoSource = new() { Header = "Release Info source", HorizontalAlignment = HorizontalAlignment.Stretch };
     private readonly CheckBox _replaceDots = new() { Content = "Replace dots in file names" };
     private readonly ComboBox _concurrentJobs = new() { Header = "Concurrent mux jobs", MinWidth = 180, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly ComboBox _timeFormat = new() { Header = "Time format", MinWidth = 180, HorizontalAlignment = HorizontalAlignment.Left };
+    private readonly CheckBox _historyLog = new() { Content = "Write mux history log" };
+    private readonly TextBlock _historyFolder = new() { TextWrapping = TextWrapping.Wrap, Opacity = 0.8, IsTextSelectionEnabled = true };
 
     // Rules
     private readonly TextBox _preferred = new() { Header = "Preferred language(s) for subtitles", PlaceholderText = "eng" };
@@ -418,6 +430,50 @@ public sealed class SettingsDialog
             Opacity = 0.8,
             Margin = new Thickness(28, 0, 0, 0),
         });
+        foreach (var label in new[] { "12-hour", "24-hour" })
+        {
+            _timeFormat.Items.Add(new ComboBoxItem { Content = label });
+        }
+
+        panel.Children.Add(Card(_timeFormat, new TextBlock
+        {
+            Text = "Used for Job Queue dates, the Job Log, and the mux history log.",
+            TextWrapping = TextWrapping.Wrap,
+            Opacity = 0.8,
+        }));
+
+        var historyBrowse = new Button { Content = "Browse" };
+        historyBrowse.Click += async (_, _) =>
+        {
+            var folder = await PickFolderAsync();
+            if (folder is not null)
+            {
+                _draft.MuxHistoryLogFolder = folder;
+                UpdateHistoryFolderText();
+            }
+        };
+        var historyOpen = new Button { Content = "Open folder" };
+        historyOpen.Click += (_, _) =>
+        {
+            try
+            {
+                var dir = CurrentHistoryFolder();
+                Directory.CreateDirectory(dir);
+                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo { FileName = dir, UseShellExecute = true });
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+            {
+            }
+        };
+        var historyButtons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        historyButtons.Children.Add(historyBrowse);
+        historyButtons.Children.Add(historyOpen);
+        panel.Children.Add(Card(_historyLog, new TextBlock
+        {
+            Text = "When on, each finished job adds a line to mux-history.txt. Jobs with warnings, errors, or failures also list those messages.",
+            TextWrapping = TextWrapping.Wrap,
+            Opacity = 0.8,
+        }, _historyFolder, historyButtons));
         panel.Children.Add(Card(SectionHeader("Release Info.txt"), _releaseInfoSource, dotsPanel));
         return panel;
     }
@@ -637,6 +693,9 @@ public sealed class SettingsDialog
         _releaseInfoSource.SelectedIndex = (int)_draft.ReleaseInfoSource;
         _replaceDots.IsChecked = _draft.ReplaceDotsInReleaseInfoFileNames;
         _concurrentJobs.SelectedIndex = AppSettings.ClampConcurrentJobs(_draft.MaxConcurrentJobs) - 1;
+        _timeFormat.SelectedIndex = _draft.Use24HourTime ? 1 : 0;
+        _historyLog.IsChecked = _draft.MuxHistoryLogEnabled;
+        UpdateHistoryFolderText();
         LoadRulesIntoControls();
     }
 
@@ -680,6 +739,12 @@ public sealed class SettingsDialog
         }
 
         _draft.ReplaceDotsInReleaseInfoFileNames = _replaceDots.IsChecked == true;
+        if (_timeFormat.SelectedIndex >= 0)
+        {
+            _draft.Use24HourTime = _timeFormat.SelectedIndex == 1;
+        }
+
+        _draft.MuxHistoryLogEnabled = _historyLog.IsChecked == true;
         if (_concurrentJobs.SelectedIndex >= 0)
         {
             _draft.MaxConcurrentJobs = AppSettings.ClampConcurrentJobs(_concurrentJobs.SelectedIndex + 1);
@@ -722,6 +787,13 @@ public sealed class SettingsDialog
         }
     }
 
+
+    private string CurrentHistoryFolder() => MuxHistoryLog.ResolveDirectory(
+        _draft.MuxHistoryLogFolder,
+        AppContext.BaseDirectory,
+        Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData));
+
+    private void UpdateHistoryFolderText() => _historyFolder.Text = "Log folder: " + CurrentHistoryFolder();
     private async Task<string?> PickFolderAsync()
     {
         var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.ComputerFolder };
