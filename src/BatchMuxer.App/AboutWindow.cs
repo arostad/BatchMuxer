@@ -32,7 +32,14 @@ public sealed class AboutWindow : Window
     private readonly WindowChrome _chrome;
     private readonly AppSettings _settings;
     private readonly Grid _root = new();
-    private readonly CheckBox _launchCheck = new() { Content = "Check for updates at launch (recommended)", MinHeight = 0, FontSize = 14 };
+    private readonly CheckBox _launchCheck = new()
+    {
+        Content = "Check for updates at launch (recommended)",
+        MinHeight = 24,
+        FontSize = 14,
+        Padding = new Thickness(8, 0, 0, 0),
+        VerticalContentAlignment = VerticalAlignment.Center,
+    };
     private readonly TextBlock _status = new() { TextWrapping = TextWrapping.Wrap, FontSize = 12, Visibility = Visibility.Collapsed };
     private readonly Button _checkButton = new() { Content = "Check for updates", MinWidth = 132 };
     private readonly Button _closeButton = new() { Content = "Close", MinWidth = 100 };
