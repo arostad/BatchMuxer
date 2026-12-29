@@ -186,13 +186,13 @@
                         <ColumnDefinition Width="*" MinWidth="0" />
                     </Grid.ColumnDefinitions>
                     <Border Background="{ThemeResource BeforeHeaderBackgroundBrush}" BorderBrush="{ThemeResource BeforeAccentBrush}" BorderThickness="0,0,0,3" Padding="6,2">
-                        <TextBlock Text="Before" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Top" />
+                        <TextBlock Text="Before (yellow out)" Foreground="{ThemeResource BeforeHeaderForegroundBrush}" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Top" />
                     </Border>
                     <Border Grid.Column="1" Background="{ThemeResource AfterHeaderBackgroundBrush}" BorderBrush="{ThemeResource AfterAccentBrush}" BorderThickness="0,0,0,3" Padding="6,2">
                         <StackPanel>
-                            <TextBlock Text="After" Style="{StaticResource SubtitleTextBlockStyle}" />
-                            <TextBlock x:Name="AfterOutputName" FontWeight="SemiBold" TextWrapping="Wrap" Visibility="Collapsed" />
-                            <TextBlock x:Name="AfterOutputFolder" Opacity="0.8" TextWrapping="Wrap" Visibility="Collapsed" />
+                            <TextBlock Text="After (red in)" Foreground="{ThemeResource AfterHeaderForegroundBrush}" Style="{StaticResource SubtitleTextBlockStyle}" />
+                            <TextBlock x:Name="AfterOutputName" Foreground="{ThemeResource AfterHeaderForegroundBrush}" FontWeight="SemiBold" TextWrapping="Wrap" Visibility="Collapsed" />
+                            <TextBlock x:Name="AfterOutputFolder" Foreground="{ThemeResource AfterHeaderForegroundBrush}" Opacity="0.8" TextWrapping="Wrap" Visibility="Collapsed" />
                         </StackPanel>
                     </Border>
                 </Grid>

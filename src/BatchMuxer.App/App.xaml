@@ -9,10 +9,12 @@
             </ResourceDictionary.MergedDictionaries>
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
-                    <SolidColorBrush x:Key="BeforeHeaderBackgroundBrush" Color="#66F2C811" />
+                    <SolidColorBrush x:Key="BeforeHeaderBackgroundBrush" Color="#FFE6B422" />
                     <SolidColorBrush x:Key="BeforeAccentBrush" Color="#FF8A6D00" />
-                    <SolidColorBrush x:Key="AfterHeaderBackgroundBrush" Color="#40D13438" />
+                    <SolidColorBrush x:Key="AfterHeaderBackgroundBrush" Color="#FFB3262D" />
                     <SolidColorBrush x:Key="AfterAccentBrush" Color="#FFC42B1C" />
+                    <SolidColorBrush x:Key="BeforeHeaderForegroundBrush" Color="#FF000000" />
+                    <SolidColorBrush x:Key="AfterHeaderForegroundBrush" Color="#FFFFFFFF" />
                     <SolidColorBrush x:Key="IssueErrorBackgroundBrush" Color="#FFFDE7E9" />
                     <SolidColorBrush x:Key="IssueErrorBorderBrush" Color="#FFC42B1C" />
                     <SolidColorBrush x:Key="IssueWarningBackgroundBrush" Color="#FFFFF4CE" />
@@ -35,10 +37,12 @@
                     <SolidColorBrush x:Key="TabActiveIndicatorBrush" Color="#FFE6B422" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
-                    <SolidColorBrush x:Key="BeforeHeaderBackgroundBrush" Color="#40E0B000" />
+                    <SolidColorBrush x:Key="BeforeHeaderBackgroundBrush" Color="#FFE6B422" />
                     <SolidColorBrush x:Key="BeforeAccentBrush" Color="#FFF2C811" />
-                    <SolidColorBrush x:Key="AfterHeaderBackgroundBrush" Color="#4DD13438" />
+                    <SolidColorBrush x:Key="AfterHeaderBackgroundBrush" Color="#FFB3262D" />
                     <SolidColorBrush x:Key="AfterAccentBrush" Color="#FFFF99A4" />
+                    <SolidColorBrush x:Key="BeforeHeaderForegroundBrush" Color="#FF000000" />
+                    <SolidColorBrush x:Key="AfterHeaderForegroundBrush" Color="#FFFFFFFF" />
                     <SolidColorBrush x:Key="IssueErrorBackgroundBrush" Color="#FF442726" />
                     <SolidColorBrush x:Key="IssueErrorBorderBrush" Color="#FFFF99A4" />
                     <SolidColorBrush x:Key="IssueWarningBackgroundBrush" Color="#FF433519" />
@@ -65,6 +69,8 @@
                     <SolidColorBrush x:Key="BeforeAccentBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                     <SolidColorBrush x:Key="AfterHeaderBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="AfterAccentBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="BeforeHeaderForegroundBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
+                    <SolidColorBrush x:Key="AfterHeaderForegroundBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                     <SolidColorBrush x:Key="IssueErrorBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="IssueErrorBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                     <SolidColorBrush x:Key="IssueWarningBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
