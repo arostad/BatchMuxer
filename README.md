@@ -2,29 +2,69 @@
 
 <img src="src/BatchMuxer.App/Assets/BatchMuxer.png" width="180" align="left" alt="BatchMuxer">
 
-BatchMuxer is a fast Windows desktop app (WinUI 3) that inspects, prunes, renames, reorders, and remuxes MKV tracks across whole season folders. It matches tracks by their properties and by rules instead of track numbers, so a season still muxes cleanly when one episode has an extra track that shifts every later track id.
+Inspect, prune, rename, and remux MKV tracks across television season folders.
 
 App created by [Andy Rostad](https://github.com/arostad).  Released under the [MIT License](https://github.com/arostad/BatchMuxer/blob/main/LICENSE).
 
 <br clear="all">
 
+BatchMuxer drops unwanted languages, commentary, and attachments, then names and flags your subtitle tracks consistently. It reads show and episode numbers from messy release names and turns them into clean, standardized file and folder names, ready for your media server of choice, all in one pass. Every change is lossless, powered by MKVToolNix.
+
+BatchMuxer is a Windows desktop app built with WinUI 3. It matches tracks by their properties and by rules instead of track numbers, so a season still muxes correctly when one episode has an extra track.
+
 ## Features
 
-- Drop a season folder. Each episode is read from its own release subfolder, and the results go to a `MUXED` subfolder. Source files are never overwritten.
-- Before (yellow) and After (red) panes show every track and what the rules will do to it.
-- **Job Queue & Bottom Status Bar**: track pending, running, completed, warned, and failed mux jobs with optional concurrent muxing (1–4 jobs in **Settings → General**). Successful jobs clear automatically on close while warnings and errors persist across restarts with blinking status-bar indicators until you clear them.
-- Default track rules:
-  - Drop non-English subtitles, commentary audio and commentary subtitles, and all attachments.
-  - Prefer SRT over HDMV PGS when an SRT of the same kind exists. Keep PGS when no SRT exists.
-  - Standard English subtitles get no track name. SDH subtitles are named `SDH` and flagged hearing impaired.
-  - Set the video language to English when it is `und` or `zxx`.
-- Subtitle order: forced English, then standard English, then SDH English, then custom-rule tracks. The forced and SDH name patterns are always applied.
-- Custom track rules keep named tracks such as `Notes About Nothing` and keep their names.
-- Original language flag: off, match the first audio track's language, or a language you choose.
-- Chapters on or off. Global tags are never kept, and the container title is cleared by default.
-- Output names follow `Show (Year) SxxEyy - tag.mkv`, for example `Seinfeld (1989) S03E01 - 4k.mkv`.
-- Writes `Release Info.txt` in the season output folder, with one input release folder name per line in episode order.
-- System, Light, and Dark theme choice.
+### Seasons and Output Files
+
+- Drop or pick a season folder. BatchMuxer reads MKV files from each episode's release subfolder, or directly from the season folder if there are no such subfolders. You can select multiple episodes and include or exclude them as a group.
+- By default, output goes to a `MUXED` folder next to the season folder, organized into show and season subfolders. You can choose another output folder. Source files are left unchanged.
+- The show's premiere year comes from IMDb. You can pick another IMDb match or enter the year yourself.
+- Files are named `Show (Year) SxxEyy - tag.mkv`, for example `Seinfeld (1989) S03E01 - 4k.mkv`. Double episodes use names such as `S03E17&E18`. The resolution tag comes from the video's actual dimensions.
+- `Release Info.txt` in each output season folder lists the original release folder or file names in episode order.
+
+### Tracks
+
+- By default, BatchMuxer drops non-English subtitles, commentary audio and subtitles, and all attachments. You can change the subtitle languages to keep and turn these rules off.
+- SRT subtitles are preferred over HDMV PGS subtitles of the same kind. PGS is kept when there is no matching SRT.
+- English subtitles are ordered as Forced, standard, then SDH, followed by tracks kept by custom rules. Editable regular expressions identify Forced and SDH tracks from their names, and they always apply.
+  - Forced tracks are named `Forced` and get the forced flag.
+  - Standard tracks have no track name.
+  - SDH tracks are named `SDH` and get the hearing-impaired flag.
+  - You can change the default name for each of these three kinds in Settings.
+- Custom rules keep subtitle tracks by exact name or regular expression, such as `Notes About Nothing`, and preserve their names.
+- Video tracks with an undefined language (`und` or `zxx`) are set to English. You can choose a different default.
+- The original-language flag can follow the first kept audio track, use a language you choose, or be turned off.
+- Chapters can be kept or dropped. Global and track tags are removed, and the container title is cleared, unless you turn those options off.
+
+### Before and After
+
+- The yellow Before pane shows the original tracks, and the red After pane shows the planned output with changes highlighted.
+- Use the Before pane checkboxes to keep or drop individual tracks, and rename tracks in the After pane.
+
+### Job Queue
+
+- BatchMuxer runs three mux jobs at a time by default. You can set this to between one and four in **Settings → General**.
+- The queue and status bar show job progress. Windows notifications report warnings and errors.
+- Successful jobs clear automatically when the app closes. Warnings and errors remain across restarts until you clear them.
+- Select multiple jobs to clear them together. **View Log** shows the selected job's `mkvmerge` command and output.
+- An optional mux history log records finished jobs. Timestamps can use 12-hour or 24-hour time.
+
+### Appearance and Updates
+
+- Choose the System, Light, or Dark theme. Theme changes apply while the app is running.
+- The in-app updater checks for new versions at launch or when you select **Check for updates** in About. It downloads the matching installer or portable update from GitHub and verifies its SHA-256 before installing.
+
+## Download
+
+Both downloads are digitally signed. SHA-256 checksums are included with the [latest release](https://github.com/arostad/BatchMuxer/releases/latest).
+
+- **Installer.** Get the `BatchMuxer-Installer-v<version>.exe` file from the [latest release](https://github.com/arostad/BatchMuxer/releases/latest). It installs for the current Windows user without administrator rights.
+- **Portable.** Download [BatchMuxer-Portable.exe](https://github.com/arostad/BatchMuxer/releases/download/latest/BatchMuxer-Portable.exe) to run BatchMuxer without installing it.
+
+## Requirements
+
+- Windows 10 version 2004 (build 19041) or later, or Windows 11, x64.
+- [MKVToolNix](https://mkvtoolnix.download/) (`mkvmerge.exe`), installed separately. BatchMuxer looks on `PATH` and in `C:\Program Files\MKVToolNix`, or you can point it at another copy.
 
 ## Privacy & Updates
 
@@ -34,11 +74,6 @@ When update checks are enabled, BatchMuxer fetches `version.txt` from `batchmuxe
 - IP addresses and user-agent strings are never stored.
 - Cloudflare or GitHub sees your IP address during the connection, as with any web request.
 - You can opt out in the installer, the **About** dialog, or **Settings → General** (or set `BATCHMUXER_SKIP_UPDATE_PING=1` for automated runs).
-
-## Requirements
-
-- Windows 10 version 2004 (build 19041) or later, or Windows 11, x64.
-- [MKVToolNix](https://mkvtoolnix.download/) (`mkvmerge.exe`). BatchMuxer looks on `PATH` and in `C:\Program Files\MKVToolNix`, or you can point it at another copy.
 
 ## Credits
 
