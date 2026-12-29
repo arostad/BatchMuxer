@@ -4,13 +4,13 @@
 
 Inspect, prune, rename, and remux MKV tracks across television season folders.
 
-App created by [Andy Rostad](https://github.com/arostad).  Released under the [MIT License](https://github.com/arostad/BatchMuxer/blob/main/LICENSE).
-
-<br clear="all">
-
 BatchMuxer drops unwanted languages, commentary, and attachments, then names and flags your subtitle tracks consistently. It reads show and episode numbers from messy release names and turns them into clean, standardized file and folder names, ready for your media server of choice, all in one pass. Every change is lossless, powered by MKVToolNix.
 
 BatchMuxer is a Windows desktop app built with WinUI 3. It matches tracks by their properties and by rules instead of track numbers, so a season still muxes correctly when one episode has an extra track.
+
+App created by [Andy Rostad](https://github.com/arostad).  Released under the [MIT License](https://github.com/arostad/BatchMuxer/blob/main/LICENSE).
+
+<br clear="all">
 
 ## Features
 
