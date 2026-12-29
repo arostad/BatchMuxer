@@ -15,6 +15,8 @@ internal sealed class WindowChrome
 {
     private const int DwmwaUseImmersiveDarkMode = 20;
     private const int DwmwaBorderColor = 34;
+    private const int DwmwaCaptionColor = 35;
+    private const int DwmwaTextColor = 36;
     private const uint DwmwaColorNone = 0xFFFFFFFE;
     private const uint DwmwaColorDefault = 0xFFFFFFFF;
     private const uint WmSize = 0x0005;
@@ -61,6 +63,12 @@ internal sealed class WindowChrome
         _darkTitleBar = dark;
         var useDark = dark ? 1 : 0;
         _ = DwmSetWindowAttribute(_hwnd, DwmwaUseImmersiveDarkMode, ref useDark, sizeof(int));
+        uint caption = dark ? 0x00202020u : 0x00F3F3F3u;
+        uint text = dark ? 0x00FFFFFFu : 0x00000000u;
+        _ = DwmSetWindowAttribute(_hwnd, DwmwaCaptionColor, ref caption, sizeof(uint));
+        _ = DwmSetWindowAttribute(_hwnd, DwmwaTextColor, ref text, sizeof(uint));
+        _borderHidden = null;
+        Update();
 
         try
         {
@@ -104,6 +112,10 @@ internal sealed class WindowChrome
 
         _borderHidden = maximized;
         var color = maximized ? DwmwaColorNone : DwmwaColorDefault;
+        if (!maximized)
+        {
+            color = _darkTitleBar == true ? 0x00383838u : 0x00D6D6D6u;
+        }
         _ = DwmSetWindowAttribute(_hwnd, DwmwaBorderColor, ref color, sizeof(uint));
     }
 

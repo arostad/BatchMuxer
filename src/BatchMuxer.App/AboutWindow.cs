@@ -32,6 +32,7 @@ public sealed class AboutWindow : Window
     private readonly WindowChrome _chrome;
     private readonly AppSettings _settings;
     private readonly Grid _root = new();
+    private readonly List<Hyperlink> _links = [];
     private readonly CheckBox _launchCheck = new()
     {
         Content = "Check for updates at launch (recommended)",
@@ -178,6 +179,7 @@ public sealed class AboutWindow : Window
         _root.Children.Add(body);
         _root.Children.Add(footer);
         _root.RequestedTheme = theme;
+        AppAccent.Attach(_root);
         ApplySurfaceBrushes(footer);
         Content = _root;
 
@@ -188,6 +190,7 @@ public sealed class AboutWindow : Window
         };
         _root.Loaded += (_, _) =>
         {
+            ApplySurfaceBrushes(footer);
             _chrome.SetTitleBarDark(_root.ActualTheme == ElementTheme.Dark);
             QueueResize(recenter: true);
             if (_xamlRoot is null && _root.XamlRoot is { } xamlRoot)
@@ -279,6 +282,15 @@ public sealed class AboutWindow : Window
         _root.Background = new SolidColorBrush(dark ? ColorHelper.FromArgb(255, 43, 43, 43) : ColorHelper.FromArgb(255, 243, 243, 243));
         footer.Background = new SolidColorBrush(dark ? ColorHelper.FromArgb(255, 32, 32, 32) : ColorHelper.FromArgb(255, 234, 234, 234));
         footer.BorderBrush = new SolidColorBrush(dark ? ColorHelper.FromArgb(255, 56, 56, 56) : ColorHelper.FromArgb(255, 214, 214, 214));
+        var linkBrush = AppAccent.LinkBrush(dark);
+        foreach (var link in _links)
+        {
+            link.Foreground = linkBrush;
+        }
+
+        // Match the About footer in arostad/IPbind.
+        footer.Background = new SolidColorBrush(dark ? ColorHelper.FromArgb(255, 32, 32, 32) : ColorHelper.FromArgb(255, 243, 243, 243));
+        footer.BorderBrush = new SolidColorBrush(dark ? ColorHelper.FromArgb(255, 26, 26, 26) : ColorHelper.FromArgb(255, 229, 229, 229));
     }
 
     private double Scale => GetDpiForWindow(_hwnd) / 96.0;
@@ -399,14 +411,15 @@ public sealed class AboutWindow : Window
         _closed.TrySetResult();
     }
 
-    private static Hyperlink Link(string text, string url, bool underline = false)
+    private Hyperlink Link(string text, string url, bool underline = false)
     {
         var link = new Hyperlink
         {
             NavigateUri = new Uri(url),
-            UnderlineStyle = underline ? UnderlineStyle.Single : UnderlineStyle.None,
+            UnderlineStyle = UnderlineStyle.Single,
         };
         link.Inlines.Add(new Run { Text = text });
+        _links.Add(link);
         return link;
     }
 

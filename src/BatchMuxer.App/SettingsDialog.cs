@@ -259,7 +259,7 @@ public sealed class SettingsDialog
     /// <summary>Shows the dialog. True when the user clicked Save.</summary>
     public async Task<bool> ShowAsync()
     {
-        var result = await _dialog.ShowAsync();
+        var result = await AppAccent.ShowDialogAsync(_dialog);
         return result == ContentDialogResult.Primary;
     }
 
@@ -647,7 +647,7 @@ public sealed class SettingsDialog
         _depStatus.Foreground = _depFound
             ? (dark ? Rgb(0x6C, 0xCB, 0x5F) : Rgb(0x2E, 0x7D, 0x32))
             : (dark ? Rgb(0xFF, 0x99, 0xA4) : Rgb(0xC4, 0x2B, 0x1C));
-        _depLink.Foreground = dark ? Rgb(0x60, 0xCD, 0xFF) : Rgb(0x00, 0x67, 0xC0);
+        _depLink.Foreground = AppAccent.LinkBrush(dark);
         if (_depUpdate.Tag is MkvToolNixUpdateStatus.Outdated)
         {
             _depUpdate.Foreground = dark ? Rgb(0xFC, 0xE1, 0x00) : Rgb(0x8A, 0x6D, 0x00);

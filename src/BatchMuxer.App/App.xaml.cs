@@ -25,6 +25,7 @@ public partial class App : Application
 
     protected override void OnLaunched(LaunchActivatedEventArgs args)
     {
+        AppAccent.Apply(Application.Current.Resources);
         _window = new MainWindow();
         _window.Activate();
     }

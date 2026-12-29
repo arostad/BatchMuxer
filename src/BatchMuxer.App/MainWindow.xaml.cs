@@ -187,6 +187,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        AppAccent.Attach(RootGrid);
         Title = "BatchMuxer";
 
         EpisodeList.ItemsSource = _episodes;
@@ -232,6 +233,7 @@ public partial class MainWindow : Window
 
         RootGrid.ActualThemeChanged += (_, _) =>
         {
+            RefreshQueueUi();
             SyncTitleBar();
             UpdateIssueBanner();
             UpdateTabVisuals();
@@ -481,7 +483,7 @@ public partial class MainWindow : Window
         ContentDialogResult result;
         try
         {
-            result = await dialog.ShowAsync();
+            result = await AppAccent.ShowDialogAsync(dialog);
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
         {
@@ -716,7 +718,7 @@ public partial class MainWindow : Window
                 dialog.CloseButtonText = "OK";
             }
 
-            result = await dialog.ShowAsync();
+            result = await AppAccent.ShowDialogAsync(dialog);
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
         {
@@ -798,7 +800,7 @@ public partial class MainWindow : Window
                 XamlRoot = RootGrid.XamlRoot,
                 RequestedTheme = RootGrid.ActualTheme,
             };
-            result = await dialog.ShowAsync();
+            result = await AppAccent.ShowDialogAsync(dialog);
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
         {
@@ -915,7 +917,7 @@ public partial class MainWindow : Window
                     XamlRoot = RootGrid.XamlRoot,
                     RequestedTheme = RootGrid.ActualTheme,
                 };
-                choice = await dialog.ShowAsync();
+                choice = await AppAccent.ShowDialogAsync(dialog);
             }
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
             {
@@ -1137,7 +1139,7 @@ public partial class MainWindow : Window
                         XamlRoot = RootGrid.XamlRoot,
                         RequestedTheme = RootGrid.ActualTheme,
                     };
-                    choice = await dialog.ShowAsync();
+                    choice = await AppAccent.ShowDialogAsync(dialog);
                 }
                 catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
                 {
@@ -1218,7 +1220,7 @@ public partial class MainWindow : Window
                     XamlRoot = RootGrid.XamlRoot,
                     RequestedTheme = RootGrid.ActualTheme,
                 };
-                choice = await dialog.ShowAsync();
+                choice = await AppAccent.ShowDialogAsync(dialog);
             }
             catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
             {
@@ -1916,6 +1918,8 @@ public partial class MainWindow : Window
         ActiveProgressText.Text = $"{Math.Round(summary.ActiveJobsPercent):0}%";
         TotalProgressFill.Width = Math.Round(Math.Clamp(summary.TotalQueuePercent, 0, 100) / 100.0 * maxFillWidth);
         TotalProgressText.Text = $"{Math.Round(summary.TotalQueuePercent):0}%";
+        AppAccent.SetProgressText(ActiveProgressText, summary.ActiveJobsPercent, RootGrid.ActualTheme != ElementTheme.Light);
+        AppAccent.SetProgressText(TotalProgressText, summary.TotalQueuePercent, RootGrid.ActualTheme != ElementTheme.Light);
 
         var activeCount = summary.PendingCount + summary.RunningCount;
         var issueCount = summary.WarningCount + summary.ErrorCount;
@@ -1923,12 +1927,14 @@ public partial class MainWindow : Window
         {
             JobQueueTabBadgeText.Text = activeCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
             JobQueueTabBadge.Background = LookupBrush("StatusProgressFillBrush") ?? JobQueueTabBadge.Background;
+            JobQueueTabBadgeText.Foreground = LookupBrush("AppAccentOnAccentBrush") ?? JobQueueTabBadgeText.Foreground;
             JobQueueTabBadge.Visibility = Visibility.Visible;
         }
         else if (issueCount > 0)
         {
             JobQueueTabBadgeText.Text = issueCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
             JobQueueTabBadge.Background = LookupBrush(summary.HasErrors ? "ErrorBlinkOnBrush" : "WarningBlinkOnBrush") ?? JobQueueTabBadge.Background;
+            JobQueueTabBadgeText.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
             JobQueueTabBadge.Visibility = Visibility.Visible;
         }
         else
@@ -2058,7 +2064,7 @@ public partial class MainWindow : Window
             ContentDialogResult result;
             try
             {
-                result = await dialog.ShowAsync();
+                result = await AppAccent.ShowDialogAsync(dialog);
             }
             finally
             {
@@ -2164,7 +2170,7 @@ public partial class MainWindow : Window
                 XamlRoot = RootGrid.XamlRoot,
                 RequestedTheme = RootGrid.ActualTheme,
             };
-            return await dialog.ShowAsync() == ContentDialogResult.Primary;
+            return await AppAccent.ShowDialogAsync(dialog) == ContentDialogResult.Primary;
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
         {
@@ -2508,7 +2514,7 @@ public partial class MainWindow : Window
         };
         try
         {
-            await dialog.ShowAsync();
+            await AppAccent.ShowDialogAsync(dialog);
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
         {
@@ -2610,7 +2616,7 @@ public partial class MainWindow : Window
         };
         dialog.Resources["ContentDialogMaxWidth"] = 1000.0;
         dialog.Resources["ContentDialogMinWidth"] = 760.0;
-        await dialog.ShowAsync();
+        await AppAccent.ShowDialogAsync(dialog);
     }
 
     private bool _dialogOpen;
@@ -2711,7 +2717,7 @@ public partial class MainWindow : Window
                 XamlRoot = RootGrid.XamlRoot,
                 RequestedTheme = RootGrid.ActualTheme,
             };
-            if (await offer.ShowAsync() != ContentDialogResult.Primary || _muxing || _busy)
+            if (await AppAccent.ShowDialogAsync(offer) != ContentDialogResult.Primary || _muxing || _busy)
             {
                 return;
             }
@@ -2748,6 +2754,10 @@ public partial class MainWindow : Window
                 if (popup.Child is MenuFlyoutPresenter presenter)
                 {
                     presenter.RequestedTheme = RootGrid.ActualTheme;
+                    if (presenter.Resources.ThemeDictionaries.Count == 0)
+                    {
+                        AppAccent.Attach(presenter);
+                    }
                 }
             }
         };
@@ -3100,7 +3110,7 @@ public partial class MainWindow : Window
         refresh.Start();
         try
         {
-            await dialog.ShowAsync();
+            await AppAccent.ShowDialogAsync(dialog);
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
         {
@@ -3254,9 +3264,14 @@ public partial class MainWindow : Window
         ImdbPickButton.Visibility = Visibility.Visible;
     }
 
-    private static Microsoft.UI.Xaml.Documents.Hyperlink Link(string text, string url)
+    private Microsoft.UI.Xaml.Documents.Hyperlink Link(string text, string url)
     {
-        var link = new Microsoft.UI.Xaml.Documents.Hyperlink { NavigateUri = new Uri(url) };
+        var link = new Microsoft.UI.Xaml.Documents.Hyperlink
+        {
+            NavigateUri = new Uri(url),
+            Foreground = AppAccent.LinkBrush(RootGrid.ActualTheme != ElementTheme.Light),
+            TextDecorations = Windows.UI.Text.TextDecorations.Underline,
+        };
         link.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = text });
         return link;
     }
@@ -3273,7 +3288,7 @@ public partial class MainWindow : Window
         };
         try
         {
-            await dialog.ShowAsync();
+            await AppAccent.ShowDialogAsync(dialog);
         }
         catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
         {
