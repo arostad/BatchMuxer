@@ -5,7 +5,14 @@ namespace BatchMuxer.Core.Tests;
 
 public class MuxHistoryAndTimeFormatTests
 {
-    private static readonly DateTimeOffset When = new(2026, 12, 28, 19, 6, 6, TimeSpan.FromHours(-6));
+    // Displayed timestamps use the local time zone, so define the fixture as a local wall-clock time.
+    private static readonly DateTimeOffset When = LocalTime(2026, 12, 28, 19, 6, 6);
+
+    private static DateTimeOffset LocalTime(int year, int month, int day, int hour, int minute, int second)
+    {
+        var local = new DateTime(year, month, day, hour, minute, second, DateTimeKind.Unspecified);
+        return new DateTimeOffset(local, TimeZoneInfo.Local.GetUtcOffset(local));
+    }
 
     [Fact]
     public void TimeFormat_DefaultsTo12Hour_AndFormatsBothWays()
