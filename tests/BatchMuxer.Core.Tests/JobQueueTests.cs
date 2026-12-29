@@ -125,6 +125,37 @@ public class JobQueueTests
     }
 
     [Fact]
+    public void RemoveSelectedJobs_RemovesSelectedFinishedJobsAndKeepsActiveJobs()
+    {
+        var warning = new JobQueueEntry { Status = JobStatus.CompletedWithWarnings };
+        var failed = new JobQueueEntry { Status = JobStatus.Failed };
+        var running = new JobQueueEntry { Status = JobStatus.Running };
+        var pending = new JobQueueEntry { Status = JobStatus.Pending };
+        var unselected = new JobQueueEntry { Status = JobStatus.Failed };
+        var queue = new System.Collections.ObjectModel.ObservableCollection<JobQueueEntry> { warning, failed, running, pending, unselected };
+
+        var result = JobQueueLogic.RemoveSelectedJobs(queue, new[] { warning, failed, running, pending, warning }, e => e);
+
+        Assert.Equal(new[] { warning, failed }, result.Removed);
+        Assert.Equal(2, result.Retained);
+        Assert.Equal(new[] { running, pending, unselected }, queue);
+    }
+
+    [Fact]
+    public void RemoveSelectedJobs_OnlyActiveJobsLeavesQueueUnchanged()
+    {
+        var running = new JobQueueEntry { Status = JobStatus.Running };
+        var queue = new List<JobQueueEntry> { running };
+        var missing = new JobQueueEntry { Status = JobStatus.Failed };
+
+        var result = JobQueueLogic.RemoveSelectedJobs(queue, new[] { running, missing }, e => e);
+
+        Assert.Empty(result.Removed);
+        Assert.Equal(1, result.Retained);
+        Assert.Same(running, Assert.Single(queue));
+    }
+
+    [Fact]
     public void CanClearEntry_PreventsClearingActiveJobs()
     {
         Assert.False(JobQueueLogic.CanClearEntry(new JobQueueEntry { Status = JobStatus.Pending }));

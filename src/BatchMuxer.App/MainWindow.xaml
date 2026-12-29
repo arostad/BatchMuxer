@@ -362,7 +362,7 @@
                         </Border>
 
                         <!-- Rows -->
-                        <ListView Grid.Row="1" x:Name="JobQueueList" SelectionMode="Single" SelectionChanged="JobQueueList_SelectionChanged" RightTapped="JobQueueList_RightTapped">
+                        <ListView Grid.Row="1" x:Name="JobQueueList" SelectionMode="Extended" SelectionChanged="JobQueueList_SelectionChanged" RightTapped="JobQueueList_RightTapped">
                             <ListView.ItemContainerStyle>
                                 <Style TargetType="ListViewItem">
                                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />

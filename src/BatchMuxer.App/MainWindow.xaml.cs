@@ -1732,8 +1732,23 @@ public partial class MainWindow : Window
         UpdateQueueActionButtons();
     }
 
+    private List<JobQueueRowItem> SelectedJobs()
+    {
+        var selected = JobQueueList.SelectedItems.OfType<JobQueueRowItem>().ToHashSet();
+        return _jobQueue.Where(selected.Contains).ToList();
+    }
+
     private void UpdateSelectedJobDetail()
     {
+        var selectedCount = JobQueueList.SelectedItems.Count;
+        if (selectedCount > 1)
+        {
+            JobDetailHeader.Text = $"{selectedCount} jobs selected";
+            JobDetailPath.Visibility = Visibility.Collapsed;
+            JobDetailMessageScroll.Visibility = Visibility.Collapsed;
+            return;
+        }
+
         if (JobQueueList.SelectedItem is not JobQueueRowItem row)
         {
             JobDetailHeader.Text = "Select a job to inspect its output path, warnings, or errors.";
@@ -1776,25 +1791,71 @@ public partial class MainWindow : Window
 
     private void UpdateQueueActionButtons()
     {
-        var selected = JobQueueList.SelectedItem as JobQueueRowItem;
-        ClearSelectedJobButton.IsEnabled = selected is not null && JobQueueLogic.CanClearEntry(selected.Entry);
-        ViewJobLogButton.IsEnabled = selected is not null;
+        var selected = JobQueueList.SelectedItems.OfType<JobQueueRowItem>().ToList();
+        ClearSelectedJobButton.IsEnabled = selected.Any(r => JobQueueLogic.CanClearEntry(r.Entry));
+        ViewJobLogButton.IsEnabled = selected.Count == 1;
         ClearCompletedJobsButton.IsEnabled = _jobQueue.Any(r => JobQueueLogic.IsCompletedOkOrCanceled(r.Entry));
         ClearIssuesJobsButton.IsEnabled = _jobQueue.Any(r => JobQueueLogic.ShouldPersistOnClose(r.Entry));
         CancelActiveJobsButton.IsEnabled = _muxCts is { IsCancellationRequested: false } && (_queueSummary.PendingCount > 0 || _queueSummary.RunningCount > 0);
     }
 
-    private void ClearSelectedJob_Click(object sender, RoutedEventArgs e)
+    private void ClearSelectedJob_Click(object sender, RoutedEventArgs e) => RemoveQueueJobs(SelectedJobs());
+
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _queueRemovalMessageTimer;
+    private string? _queueRemovalMessage;
+    private string _beforeQueueRemovalMessage = string.Empty;
+
+    private void RemoveQueueJobs(IEnumerable<JobQueueRowItem> rows)
     {
-        if (JobQueueList.SelectedItem is not JobQueueRowItem row || !JobQueueLogic.CanClearEntry(row.Entry))
+        var result = JobQueueLogic.RemoveSelectedJobs(_jobQueue, rows, r => r.Entry);
+        foreach (var row in result.Removed)
         {
-            return;
+            _activeBatchJobIds.Remove(row.Entry.Id);
         }
 
-        _jobQueue.Remove(row);
-        _activeBatchJobIds.Remove(row.Entry.Id);
-        JobQueueStore.Save(_jobQueue.Select(r => r.Entry));
+        if (result.Removed.Count > 0)
+        {
+            JobQueueStore.Save(_jobQueue.Select(r => r.Entry));
+        }
+
         RefreshQueueUi();
+
+        if (result.Retained > 0)
+        {
+            var message = result.Retained == 1
+                ? "1 active job was left in the queue."
+                : $"{result.Retained} active jobs were left in the queue.";
+            _queueRemovalMessageTimer?.Stop();
+            if (_queueRemovalMessage is null || StatusBarMessageText.Text != _queueRemovalMessage)
+            {
+                _beforeQueueRemovalMessage = StatusBarMessageText.Text;
+            }
+            _queueRemovalMessage = message;
+            StatusBarMessageText.Text = message;
+            var timer = DispatcherQueue.CreateTimer();
+            timer.Interval = TimeSpan.FromSeconds(4);
+            timer.IsRepeating = false;
+            timer.Tick += (_, _) =>
+            {
+                timer.Stop();
+                if (StatusBarMessageText.Text == message)
+                {
+                    StatusBarMessageText.Text = _beforeQueueRemovalMessage;
+                }
+                _queueRemovalMessage = null;
+            };
+            _queueRemovalMessageTimer = timer;
+            timer.Start();
+        }
+    }
+
+    private static void SelectContextItem(ListView list, object item)
+    {
+        if (!list.SelectedItems.Contains(item))
+        {
+            list.SelectedItems.Clear();
+            list.SelectedItems.Add(item);
+        }
     }
 
     private void ClearCompletedJobs_Click(object sender, RoutedEventArgs e)
@@ -2735,15 +2796,23 @@ public partial class MainWindow : Window
             return;
         }
 
-        JobQueueList.SelectedItem = row;
+        ShowJobQueueMenu(container, row, e.GetPosition(container));
+        e.Handled = true;
+    }
+
+    private void ShowJobQueueMenu(ListViewItem container, JobQueueRowItem row, Windows.Foundation.Point position)
+    {
+        SelectContextItem(JobQueueList, row);
+        var targets = SelectedJobs();
+        var single = targets.Count == 1;
         var entry = row.Entry;
         var flyout = new MenuFlyout { XamlRoot = RootGrid.XamlRoot };
 
-        var viewLog = new MenuFlyoutItem { Text = "View Log" };
+        var viewLog = new MenuFlyoutItem { Text = "View Log", IsEnabled = single };
         viewLog.Click += (_, _) => ViewJobLog_Click(ViewJobLogButton, new RoutedEventArgs());
         flyout.Items.Add(viewLog);
 
-        var hasOutput = !string.IsNullOrWhiteSpace(entry.OutputPath);
+        var hasOutput = single && !string.IsNullOrWhiteSpace(entry.OutputPath);
         var openFolder = new MenuFlyoutItem { Text = "Open Output Folder", IsEnabled = hasOutput };
         openFolder.Click += (_, _) => ShowInExplorer(entry.OutputPath, selectFile: true);
         flyout.Items.Add(openFolder);
@@ -2763,23 +2832,11 @@ public partial class MainWindow : Window
 
         flyout.Items.Add(new MenuFlyoutSeparator());
 
-        var remove = new MenuFlyoutItem { Text = "Remove from Queue", IsEnabled = JobQueueLogic.CanClearEntry(entry) };
-        remove.Click += (_, _) =>
-        {
-            if (!JobQueueLogic.CanClearEntry(entry))
-            {
-                return;
-            }
-
-            _jobQueue.Remove(row);
-            _activeBatchJobIds.Remove(entry.Id);
-            JobQueueStore.Save(_jobQueue.Select(r => r.Entry));
-            RefreshQueueUi();
-        };
+        var remove = new MenuFlyoutItem { Text = "Remove from Queue", IsEnabled = targets.Any(r => JobQueueLogic.CanClearEntry(r.Entry)) };
+        remove.Click += (_, _) => RemoveQueueJobs(targets);
         flyout.Items.Add(remove);
 
-        ShowThemedFlyout(flyout, container, e.GetPosition(container));
-        e.Handled = true;
+        ShowThemedFlyout(flyout, container, position);
     }
 
     private void EpisodeList_RightTapped(object sender, RightTappedRoutedEventArgs e)
@@ -2887,7 +2944,7 @@ public partial class MainWindow : Window
 
     private async void ViewJobLog_Click(object sender, RoutedEventArgs e)
     {
-        if (JobQueueList.SelectedItem is not JobQueueRowItem row || _dialogOpen || _settingsOpen)
+        if (JobQueueList.SelectedItems.Count > 1 || JobQueueList.SelectedItem is not JobQueueRowItem row || _dialogOpen || _settingsOpen)
         {
             return;
         }

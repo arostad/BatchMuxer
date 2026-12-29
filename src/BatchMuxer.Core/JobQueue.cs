@@ -158,6 +158,33 @@ public static class JobQueueLogic
         return entry.Status is not (JobStatus.Pending or JobStatus.Running);
     }
 
+    public static (List<T> Removed, int Retained) RemoveSelectedJobs<T>(
+        ICollection<T> queue, IEnumerable<T> selected, Func<T, JobQueueEntry> getEntry)
+    {
+        var removed = new List<T>();
+        var retained = 0;
+        foreach (var item in selected.Distinct().ToList())
+        {
+            if (!queue.Contains(item))
+            {
+                continue;
+            }
+
+            if (!CanClearEntry(getEntry(item)))
+            {
+                retained++;
+                continue;
+            }
+
+            if (queue.Remove(item))
+            {
+                removed.Add(item);
+            }
+        }
+
+        return (removed, retained);
+    }
+
     public static bool IsCompletedOkOrCanceled(JobQueueEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
