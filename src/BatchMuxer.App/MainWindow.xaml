@@ -437,62 +437,55 @@
         </Grid>
 
         <!-- Pinned bottom status bar (always visible across both tabs) -->
-        <Border Grid.Row="2" Background="{ThemeResource StatusBarBackgroundBrush}" BorderBrush="{ThemeResource StatusBarBorderBrush}" BorderThickness="0,1,0,0" Padding="10,4">
-            <Grid ColumnSpacing="10">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="*" />
-                    <ColumnDefinition Width="Auto" />
-                </Grid.ColumnDefinitions>
+        <Border Grid.Row="2" Background="{ThemeResource StatusBarBackgroundBrush}" BorderBrush="{ThemeResource StatusBarBorderBrush}" BorderThickness="0,1,0,0" Padding="12.5,5">
+            <local:StatusBarPanel>
+                <TextBlock x:Name="StatusBarMessageText" Text="Ready" FontSize="15" Opacity="0.8" VerticalAlignment="Center" TextWrapping="Wrap" />
 
-                <TextBlock Grid.Column="0" x:Name="StatusBarMessageText" Text="Ready" FontSize="12" Opacity="0.8" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <TextBlock x:Name="StatusJobsText" Text="Jobs to execute: 0 pending, 0 running" FontSize="15" VerticalAlignment="Center" />
 
-                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="10" VerticalAlignment="Center">
-                    <TextBlock x:Name="StatusJobsText" Text="Jobs to execute: 0 pending, 0 running" FontSize="12" VerticalAlignment="Center" />
+                <Border Tag="StatusSeparator" Width="1" Height="17.5" Background="{ThemeResource StatusBarBorderBrush}" VerticalAlignment="Center" />
 
-                    <Border Width="1" Height="14" Background="{ThemeResource StatusBarBorderBrush}" VerticalAlignment="Center" />
-
-                    <!-- Clickable warning indicator (blinks yellow while any warning job is in the queue) -->
-                    <Button x:Name="WarningIndicatorButton" Click="WarningIndicator_Click" Background="Transparent" BorderThickness="0" Padding="4,2" MinHeight="0" MinWidth="0" ToolTipService.ToolTip="Open Job Queue to view warnings">
-                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                            <Grid Width="15" Height="14" VerticalAlignment="Center">
-                                <Path x:Name="WarningTrianglePath" Data="M 7.5,0.5 L 14.5,13.5 L 0.5,13.5 Z" Fill="{ThemeResource IdleStatusIconBrush}" />
-                                <TextBlock x:Name="WarningTriangleBang" Text="!" FontSize="9" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,2,0,0" />
-                            </Grid>
-                            <TextBlock x:Name="StatusWarningsText" Text="0 warnings" FontSize="12" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-
-                    <!-- Clickable error indicator (blinks red while any error job is in the queue) -->
-                    <Button x:Name="ErrorIndicatorButton" Click="ErrorIndicator_Click" Background="Transparent" BorderThickness="0" Padding="4,2" MinHeight="0" MinWidth="0" ToolTipService.ToolTip="Open Job Queue to view errors">
-                        <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
-                            <Border x:Name="ErrorSquareBadge" Width="14" Height="14" CornerRadius="2" Background="{ThemeResource IdleStatusIconBrush}" VerticalAlignment="Center">
-                                <Path Data="M 3,3 L 11,11 M 11,3 L 3,11" Stroke="White" StrokeThickness="1.8" />
-                            </Border>
-                            <TextBlock x:Name="StatusErrorsText" Text="0 errors" FontSize="12" VerticalAlignment="Center" />
-                        </StackPanel>
-                    </Button>
-
-                    <Border Width="1" Height="14" Background="{ThemeResource StatusBarBorderBrush}" VerticalAlignment="Center" />
-
-                    <!-- Progress: [active %] [total %] + spinner -->
-                    <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-                        <TextBlock Text="Progress:" FontSize="12" VerticalAlignment="Center" />
-                        <Border Width="76" Height="18" CornerRadius="2" BorderThickness="1" BorderBrush="{ThemeResource StatusBarBorderBrush}" Background="{ThemeResource StatusProgressTrackBrush}" ToolTipService.ToolTip="Current active job(s) progress">
-                            <Grid>
-                                <Border x:Name="ActiveProgressFill" HorizontalAlignment="Left" Width="0" Background="{ThemeResource StatusProgressFillBrush}" CornerRadius="1" />
-                                <TextBlock x:Name="ActiveProgressText" Text="0%" FontSize="11" FontWeight="SemiBold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Grid>
-                        </Border>
-                        <Border Width="76" Height="18" CornerRadius="2" BorderThickness="1" BorderBrush="{ThemeResource StatusBarBorderBrush}" Background="{ThemeResource StatusProgressTrackBrush}" ToolTipService.ToolTip="Total queue progress">
-                            <Grid>
-                                <Border x:Name="TotalProgressFill" HorizontalAlignment="Left" Width="0" Background="{ThemeResource StatusProgressFillBrush}" CornerRadius="1" />
-                                <TextBlock x:Name="TotalProgressText" Text="0%" FontSize="11" FontWeight="SemiBold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Grid>
-                        </Border>
-                        <ProgressRing x:Name="StatusActivityRing" Width="14" Height="14" IsActive="False" Visibility="Collapsed" VerticalAlignment="Center" />
+                <!-- Clickable warning indicator (blinks yellow while any warning job is in the queue) -->
+                <Button x:Name="WarningIndicatorButton" Click="WarningIndicator_Click" Background="Transparent" BorderThickness="0" Padding="5,2.5" MinHeight="0" MinWidth="0" ToolTipService.ToolTip="Open Job Queue to view warnings">
+                    <StackPanel Orientation="Horizontal" Spacing="6.25" VerticalAlignment="Center">
+                        <Grid Width="18.75" Height="17.5" VerticalAlignment="Center">
+                            <Path x:Name="WarningTrianglePath" Data="M 9.375,0.625 L 18.125,16.875 L 0.625,16.875 Z" Fill="{ThemeResource IdleStatusIconBrush}" />
+                            <TextBlock x:Name="WarningTriangleBang" Text="!" FontSize="11.25" FontWeight="Bold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,2.5,0,0" />
+                        </Grid>
+                        <TextBlock x:Name="StatusWarningsText" Text="0 warnings" FontSize="15" VerticalAlignment="Center" />
                     </StackPanel>
+                </Button>
+
+                <!-- Clickable error indicator (blinks red while any error job is in the queue) -->
+                <Button x:Name="ErrorIndicatorButton" Click="ErrorIndicator_Click" Background="Transparent" BorderThickness="0" Padding="5,2.5" MinHeight="0" MinWidth="0" ToolTipService.ToolTip="Open Job Queue to view errors">
+                    <StackPanel Orientation="Horizontal" Spacing="6.25" VerticalAlignment="Center">
+                        <Border x:Name="ErrorSquareBadge" Width="17.5" Height="17.5" CornerRadius="2.5" Background="{ThemeResource IdleStatusIconBrush}" VerticalAlignment="Center">
+                            <Path Data="M 3.75,3.75 L 13.75,13.75 M 13.75,3.75 L 3.75,13.75" Stroke="White" StrokeThickness="2.25" />
+                        </Border>
+                        <TextBlock x:Name="StatusErrorsText" Text="0 errors" FontSize="15" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+
+                <Border Tag="StatusSeparator" Width="1" Height="17.5" Background="{ThemeResource StatusBarBorderBrush}" VerticalAlignment="Center" />
+
+                <!-- Progress: [active %] [total %] + spinner -->
+                <StackPanel Orientation="Horizontal" Spacing="7.5" VerticalAlignment="Center">
+                    <TextBlock Text="Progress:" FontSize="15" VerticalAlignment="Center" />
+                    <Border Width="95" Height="22.5" CornerRadius="2.5" BorderThickness="1" BorderBrush="{ThemeResource StatusBarBorderBrush}" Background="{ThemeResource StatusProgressTrackBrush}" ToolTipService.ToolTip="Current active job(s) progress">
+                        <Grid>
+                            <Border x:Name="ActiveProgressFill" HorizontalAlignment="Left" Width="0" Background="{ThemeResource StatusProgressFillBrush}" CornerRadius="1" />
+                            <TextBlock x:Name="ActiveProgressText" Text="0%" FontSize="13.75" FontWeight="SemiBold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+                    <Border Width="95" Height="22.5" CornerRadius="2.5" BorderThickness="1" BorderBrush="{ThemeResource StatusBarBorderBrush}" Background="{ThemeResource StatusProgressTrackBrush}" ToolTipService.ToolTip="Total queue progress">
+                        <Grid>
+                            <Border x:Name="TotalProgressFill" HorizontalAlignment="Left" Width="0" Background="{ThemeResource StatusProgressFillBrush}" CornerRadius="1" />
+                            <TextBlock x:Name="TotalProgressText" Text="0%" FontSize="13.75" FontWeight="SemiBold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        </Grid>
+                    </Border>
+                    <ProgressRing x:Name="StatusActivityRing" Width="17.5" Height="17.5" IsActive="False" Visibility="Collapsed" VerticalAlignment="Center" />
                 </StackPanel>
-            </Grid>
+            </local:StatusBarPanel>
         </Border>
     </Grid>
 </Window>

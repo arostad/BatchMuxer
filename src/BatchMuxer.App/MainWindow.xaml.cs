@@ -1838,7 +1838,7 @@ public partial class MainWindow : Window
         StatusWarningsText.Text = $"{summary.WarningCount} {(summary.WarningCount == 1 ? "warning" : "warnings")}";
         StatusErrorsText.Text = $"{summary.ErrorCount} {(summary.ErrorCount == 1 ? "error" : "errors")}";
 
-        const double maxFillWidth = 74.0;
+        const double maxFillWidth = 93.0;
         ActiveProgressFill.Width = Math.Round(Math.Clamp(summary.ActiveJobsPercent, 0, 100) / 100.0 * maxFillWidth);
         ActiveProgressText.Text = $"{Math.Round(summary.ActiveJobsPercent):0}%";
         TotalProgressFill.Width = Math.Round(Math.Clamp(summary.TotalQueuePercent, 0, 100) / 100.0 * maxFillWidth);
