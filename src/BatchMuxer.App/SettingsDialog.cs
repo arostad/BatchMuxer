@@ -267,16 +267,21 @@ public sealed class SettingsDialog
         IsClosable = false,
     };
 
-    private static ScrollViewer MakeTabBody(UIElement content) => new()
+    private static ScrollViewer MakeTabBody(UIElement content)
     {
-        Content = content,
-        Template = AlwaysVisibleScrollViewer.Template,
-        MaxHeight = 520,
-        VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-        HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-        HorizontalContentAlignment = HorizontalAlignment.Stretch,
-        Padding = new Thickness(4, 12, 12, 4),
-    };
+        var viewer = new ScrollViewer
+        {
+            Content = content,
+            Template = AlwaysVisibleScrollViewer.Template,
+            MaxHeight = 520,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(4, 12, 12, 4),
+        };
+        AlwaysVisibleScrollViewer.KeepThinIndicator(viewer);
+        return viewer;
+    }
 
     /// <summary>
     /// Puts every tab body in the same grid cell. Transparent, non-interactive bodies still take part in layout, so the host
