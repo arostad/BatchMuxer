@@ -1512,7 +1512,34 @@ public partial class MainWindow : Window
         }
     }
 
+    private bool _showSelectedQueued;
+
+    /// <summary>
+    /// Rebuilds the Before/After rows. TextChanged (e.g. the IMDb lookup filling Show) can be delivered while the
+    /// comparison list is still realizing rows inside measure/arrange, and replacing ItemsSource there throws
+    /// "Child collection must not be modified during measure or arrange". Queue the rebuild so it runs after layout,
+    /// and coalesce repeated requests into one.
+    /// </summary>
     private void ShowSelected()
+    {
+        if (_showSelectedQueued)
+        {
+            return;
+        }
+
+        _showSelectedQueued = true;
+        if (!DispatcherQueue.TryEnqueue(() =>
+            {
+                _showSelectedQueued = false;
+                ShowSelectedNow();
+            }))
+        {
+            _showSelectedQueued = false;
+            ShowSelectedNow();
+        }
+    }
+
+    private void ShowSelectedNow()
     {
         if (EpisodeList.SelectedItem is not EpisodeItem item)
         {
