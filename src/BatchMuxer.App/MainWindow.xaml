@@ -345,7 +345,7 @@
                                     <ColumnDefinition Width="26" />
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="105" />
-                                    <ColumnDefinition Width="90" />
+                                    <ColumnDefinition Width="110" />
                                     <ColumnDefinition Width="140" />
                                     <ColumnDefinition Width="140" />
                                     <ColumnDefinition Width="140" />
@@ -378,7 +378,7 @@
                                             <ColumnDefinition Width="26" />
                                             <ColumnDefinition Width="*" />
                                             <ColumnDefinition Width="105" />
-                                            <ColumnDefinition Width="90" />
+                                            <ColumnDefinition Width="110" />
                                             <ColumnDefinition Width="140" />
                                             <ColumnDefinition Width="140" />
                                             <ColumnDefinition Width="140" />
@@ -397,7 +397,7 @@
                                         </Grid>
                                         <TextBlock Grid.Column="2" Text="{Binding Description}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontSize="12" ToolTipService.ToolTip="{Binding Description}" />
                                         <TextBlock Grid.Column="3" Text="{Binding Type}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" FontSize="12" Opacity="0.85" />
-                                        <TextBlock Grid.Column="4" Text="{Binding ProgressText}" VerticalAlignment="Center" TextAlignment="Left" FontSize="12" Typography.NumeralAlignment="Tabular" />
+                                        <local:QueueProgressBar Grid.Column="4" Percent="{Binding ProgressPercent}" Margin="0,0,8,0" />
                                         <TextBlock Grid.Column="5" Text="{Binding DateAddedText}" VerticalAlignment="Center" FontSize="12" Opacity="0.85" />
                                         <TextBlock Grid.Column="6" Text="{Binding DateStartedText}" VerticalAlignment="Center" FontSize="12" Opacity="0.85" />
                                         <TextBlock Grid.Column="7" Text="{Binding DateCompletedText}" VerticalAlignment="Center" FontSize="12" Opacity="0.85" Typography.NumeralAlignment="Tabular" />

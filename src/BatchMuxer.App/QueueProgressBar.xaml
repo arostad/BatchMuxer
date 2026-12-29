@@ -1,0 +1,17 @@
+<UserControl
+    x:Class="BatchMuxer.App.QueueProgressBar"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    Height="18"
+    VerticalAlignment="Center"
+    HorizontalAlignment="Stretch"
+    HorizontalContentAlignment="Stretch"
+    SizeChanged="OnSizeChanged">
+    <!-- Same look as the status-bar progress bars: bordered track, left fill, centered percentage. -->
+    <Border CornerRadius="2" BorderThickness="1" BorderBrush="{ThemeResource StatusBarBorderBrush}" Background="{ThemeResource StatusProgressTrackBrush}">
+        <Grid>
+            <Border x:Name="Fill" HorizontalAlignment="Left" Width="0" Background="{ThemeResource StatusProgressFillBrush}" CornerRadius="1" />
+            <TextBlock x:Name="PercentText" Text="0%" FontSize="11" FontWeight="SemiBold" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Grid>
+    </Border>
+</UserControl>

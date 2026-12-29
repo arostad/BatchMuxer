@@ -36,6 +36,9 @@ public sealed class JobQueueRowItem : INotifyPropertyChanged
 
     public string ProgressText => string.Create(CultureInfo.InvariantCulture, $"{Math.Round(Math.Clamp(Entry.Progress, 0, 100)):0}%");
 
+    /// <summary>Progress 0-100 for the row progress bar.</summary>
+    public double ProgressPercent => Math.Round(Math.Clamp(Entry.Progress, 0, 100));
+
     public string DateAddedText => Entry.DateAdded == default
         ? string.Empty
         : Entry.DateAdded.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.CurrentCulture);
@@ -65,6 +68,7 @@ public sealed class JobQueueRowItem : INotifyPropertyChanged
         handler(this, new PropertyChangedEventArgs(nameof(Description)));
         handler(this, new PropertyChangedEventArgs(nameof(Type)));
         handler(this, new PropertyChangedEventArgs(nameof(ProgressText)));
+        handler(this, new PropertyChangedEventArgs(nameof(ProgressPercent)));
         handler(this, new PropertyChangedEventArgs(nameof(DateAddedText)));
         handler(this, new PropertyChangedEventArgs(nameof(DateStartedText)));
         handler(this, new PropertyChangedEventArgs(nameof(DateCompletedText)));
