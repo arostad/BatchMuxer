@@ -183,6 +183,59 @@ public sealed class SettingsDialog
         _dialog.PrimaryButtonClick += OnSaveClick;
         _dialog.Closed += (_, _) => _depCts.Cancel();
 
+        Border? background = null;
+        FrameworkElement? command = null;
+        Grid? contentArea = null;
+        layout.LayoutUpdated += (_, _) =>
+        {
+            if (!layout.IsLoaded || layout.XamlRoot is not { } dialogRoot)
+            {
+                return;
+            }
+
+            if (background is null)
+            {
+                for (var parent = VisualTreeHelper.GetParent(layout); parent is not null; parent = VisualTreeHelper.GetParent(parent))
+                {
+                    if (parent is Grid { Name: "" } area && contentArea is null &&
+                        area.Children.OfType<ContentPresenter>().Any(p => p.Name == "Content"))
+                    {
+                        contentArea = area;
+                    }
+                    else if (parent is Border { Name: "BackgroundElement" } element)
+                    {
+                        background = element;
+                        break;
+                    }
+                }
+
+                if (background is not null)
+                {
+                    command = FindNamed(background, "CommandSpace");
+                }
+            }
+
+            if (background is null || command is null || contentArea is null)
+            {
+                return;
+            }
+
+            // ContentDialog can clip its content when the window is short. Constrain all tabs equally
+            // so each tab scrolls when needed, while retaining the normal size in larger windows.
+            var top = tabHost.TransformToVisual(background).TransformPoint(new Windows.Foundation.Point()).Y;
+            var areaBottom = contentArea.Padding.Bottom + contentArea.BorderThickness.Bottom + background.BorderThickness.Bottom;
+            const double outerMargins = 16;
+            var available = Math.Min(dialogRoot.Size.Height - outerMargins, background.MaxHeight);
+            var maxHeight = Math.Clamp(Math.Floor(available - top - areaBottom - command.ActualHeight), 0, 520);
+            foreach (FrameworkElement child in tabHost.Children)
+            {
+                if (Math.Abs(child.MaxHeight - maxHeight) >= 1)
+                {
+                    child.MaxHeight = maxHeight;
+                }
+            }
+        };
+
         LoadDraftIntoControls();
     }
 
@@ -205,6 +258,7 @@ public sealed class SettingsDialog
     private static ScrollViewer MakeTabBody(UIElement content) => new()
     {
         Content = content,
+        Template = AlwaysVisibleScrollViewer.Template,
         MaxHeight = 520,
         VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
         HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
@@ -238,6 +292,25 @@ public sealed class SettingsDialog
             host.Children[i].IsHitTestVisible = selected;
             ((Control)host.Children[i]).IsEnabled = selected;
         }
+    }
+
+    private static FrameworkElement? FindNamed(DependencyObject parent, string name)
+    {
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = VisualTreeHelper.GetChild(parent, i);
+            if (child is FrameworkElement element && element.Name == name)
+            {
+                return element;
+            }
+
+            if (FindNamed(child, name) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
     }
 
     private static TextBlock SectionHeader(string text) => new()
