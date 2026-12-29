@@ -15,7 +15,7 @@
     <PublishTrimmed>false</PublishTrimmed>
     <!-- Windows App SDK 1.8 looks up the PRI by exe name; a renamed exe (BatchMuxer-Portable.exe, "(1)" downloads) fails with XamlParseException. resources.pri is the name-independent fallback. -->
     <ProjectPriFileName>resources.pri</ProjectPriFileName>
-    <Version>0.1.14</Version>
+    <Version>0.1.15</Version>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
 
