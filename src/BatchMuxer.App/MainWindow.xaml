@@ -186,7 +186,7 @@
                         <ColumnDefinition Width="*" MinWidth="0" />
                     </Grid.ColumnDefinitions>
                     <Border Background="{ThemeResource BeforeHeaderBackgroundBrush}" BorderBrush="{ThemeResource BeforeAccentBrush}" BorderThickness="0,0,0,3" Padding="6,2">
-                        <TextBlock Text="Before" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Center" />
+                        <TextBlock Text="Before" Style="{StaticResource SubtitleTextBlockStyle}" VerticalAlignment="Top" />
                     </Border>
                     <Border Grid.Column="1" Background="{ThemeResource AfterHeaderBackgroundBrush}" BorderBrush="{ThemeResource AfterAccentBrush}" BorderThickness="0,0,0,3" Padding="6,2">
                         <StackPanel>
