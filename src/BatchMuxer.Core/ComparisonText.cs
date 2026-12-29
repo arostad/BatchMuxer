@@ -44,7 +44,7 @@ public sealed record ComparisonText(
         var parts = new List<string>(4);
         if (!string.Equals(Name(before), Name(after), StringComparison.Ordinal))
         {
-            parts.Add("Renamed");
+            parts.Add(Name(after).Length == 0 ? "Removed name" : Name(before).Length == 0 ? "Named" : "Renamed");
         }
 
         if (after.Changes.HasFlag(TrackChange.Reordered))

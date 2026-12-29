@@ -55,7 +55,8 @@ public class ComparisonTextTests
         Assert.Equal(new[] { newHighlight }, Highlighted(c.AfterHeader));
         Assert.Empty(c.BeforeDetail.Highlights);
         Assert.Empty(c.AfterDetail.Highlights);
-        Assert.EndsWith("Kept, Renamed", c.BeforeHeader.Text);
+        var expected = string.IsNullOrEmpty(after) ? "Kept, Removed name" : string.IsNullOrEmpty(before) ? "Kept, Named" : "Kept, Renamed";
+        Assert.EndsWith(expected, c.BeforeHeader.Text);
     }
 
     [Fact]
@@ -66,7 +67,7 @@ public class ComparisonTextTests
         var c = Build(before, after);
         Assert.Equal(new[] { "und" }, Highlighted(c.BeforeDetail));
         Assert.Equal(new[] { "eng", "default" }, Highlighted(c.AfterDetail));
-        Assert.Equal("Kept, Renamed, Language changed und → eng, Flags changed (+default)", ComparisonText.Status(before, after));
+        Assert.Equal("Kept, Removed name, Language changed und → eng, Flags changed (+default)", ComparisonText.Status(before, after));
         Assert.Equal("Kept, Language changed und → eng", ComparisonText.Status(Track(language: "und"), Track(language: "eng")));
     }
 
@@ -146,11 +147,88 @@ public class ComparisonTextTests
 
         Assert.Empty(rows[0].BeforeHeader.Highlights);
         Assert.Equal(new[] { "Main video" }, Highlighted(rows[0].AfterHeader));
-        Assert.Contains("Kept, Renamed, Language changed und → eng", rows[0].BeforeHeader.Text);
+        Assert.Contains("Kept, Named, Language changed und → eng", rows[0].BeforeHeader.Text);
         Assert.Equal(new[] { "English (SDH)" }, Highlighted(rows[1].BeforeHeader));
         Assert.Equal(new[] { "SDH" }, Highlighted(rows[1].AfterHeader));
         Assert.Contains("SDH", Highlighted(rows[1].AfterDetail));
         Assert.Empty(rows[2].BeforeHeader.Highlights);
         Assert.Empty(rows[2].BeforeDetail.Highlights);
+    }
+
+    [Theory]
+    [InlineData("English", null, "Kept, Removed name")]
+    [InlineData("English", "", "Kept, Removed name")]
+    [InlineData(null, "SDH", "Kept, Named")]
+    [InlineData("", "Forced", "Kept, Named")]
+    [InlineData("English (Forced)", "Forced", "Kept, Renamed")]
+    [InlineData("English", "english", "Kept, Renamed")]
+    [InlineData("English", "English", "Kept")]
+    [InlineData(null, "", "Kept")]
+    [InlineData("", null, "Kept")]
+    public void NameStatus_DependsOnWhetherNameWasRemovedAddedOrChanged(string? before, string? after, string expected)
+    {
+        Assert.Equal(expected, ComparisonText.Status(Track(name: before), Track(name: after)));
+    }
+
+    private static string PlannedNameStatus(string? original, bool forced, bool sdh, string? manual, out string? output)
+    {
+        var source = new MkvIdentification();
+        source.Tracks.Add(new MkvTrack
+        {
+            Id = 0,
+            Type = "subtitles",
+            Codec = "SubRip/SRT",
+            Properties = new MkvTrackProperties
+            {
+                Language = "eng",
+                LanguageIetf = "eng",
+                TrackName = original,
+                DefaultTrack = false,
+                ForcedTrack = forced,
+                FlagHearingImpaired = sdh,
+            },
+        });
+        var overrides = manual is null ? null : new Dictionary<int, string> { [0] = manual };
+        var plan = TrackPlanner.Plan(source, MuxRuleConfig.CreateDefault(), "in.mkv", "out.mkv", null, null, overrides);
+        var row = Assert.Single(ComparisonRows.Build(plan));
+        Assert.NotNull(row.After);
+        output = row.After.Name;
+        return ComparisonText.Status(row.Before, row.After);
+    }
+
+    [Theory]
+    [InlineData("English", false, false, null, "Removed name")]
+    [InlineData(null, true, false, "Forced", "Named")]
+    [InlineData(null, false, true, "SDH", "Named")]
+    [InlineData("English (Forced)", true, false, "Forced", "Renamed")]
+    [InlineData(null, false, false, null, null)]
+    public void AutomaticNameChanges_ShowStatusForPlannedName(string? original, bool forced, bool sdh, string? expectedName, string? expected)
+    {
+        var status = PlannedNameStatus(original, forced, sdh, null, out var output);
+        Assert.Equal(expectedName, string.IsNullOrEmpty(output) ? null : output);
+        var parts = status.Split(", ");
+        Assert.Equal("Kept", parts[0]);
+        Assert.Equal(expected, parts.Skip(1).FirstOrDefault(p => p is "Removed name" or "Named" or "Renamed"));
+    }
+
+    [Theory]
+    [InlineData("English", "", null, "Removed name")]
+    [InlineData("English", "   ", null, "Removed name")]
+    [InlineData(null, "Dialogue", "Dialogue", "Named")]
+    [InlineData("English", "Dialogue", "Dialogue", "Renamed")]
+    [InlineData("English", "English", "English", null)]
+    [InlineData(null, "", null, null)]
+    public void ManualRenames_ShowStatusForResultingName(string? original, string manual, string? expectedName, string? expected)
+    {
+        var status = PlannedNameStatus(original, false, false, manual, out var output);
+        Assert.Equal(expectedName, string.IsNullOrEmpty(output) ? null : output);
+        if (expected is null)
+        {
+            Assert.Equal("Kept", status);
+        }
+        else
+        {
+            Assert.Equal("Kept, " + expected, status);
+        }
     }
 }
