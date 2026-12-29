@@ -89,6 +89,15 @@ public static class JobQueueLogic
         return $"Multiplexing to file \"{fileName}\" in directory \"{directory}\"";
     }
 
+    public static string StatusResourceKey(JobStatus status) => status switch
+    {
+        JobStatus.CompletedOk => "QueueStatusOkBrush",
+        JobStatus.CompletedWithWarnings => "QueueStatusWarningBrush",
+        JobStatus.Failed => "QueueStatusErrorBrush",
+        JobStatus.Canceled => "QueueStatusMutedBrush",
+        _ => "QueueStatusPrimaryBrush",
+    };
+
     public static string FormatStatus(JobStatus status) => status switch
     {
         JobStatus.Pending => "Pending",

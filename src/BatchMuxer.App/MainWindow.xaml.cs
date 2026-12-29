@@ -1966,17 +1966,9 @@ public partial class MainWindow : Window
     /// <summary>Colors the Job Queue Status column by outcome, using brushes for the current Light/Dark theme.</summary>
     private void ApplyQueueStatusColors()
     {
-        var primary = LookupBrush("TextFillColorPrimaryBrush");
         foreach (var row in _jobQueue)
         {
-            var brush = row.Entry.Status switch
-            {
-                JobStatus.CompletedOk => LookupBrush("QueueStatusOkBrush"),
-                JobStatus.CompletedWithWarnings => LookupBrush("QueueStatusWarningBrush"),
-                JobStatus.Failed => LookupBrush("QueueStatusErrorBrush"),
-                JobStatus.Canceled => LookupBrush("QueueStatusMutedBrush"),
-                _ => primary,
-            };
+            var brush = LookupBrush(JobQueueLogic.StatusResourceKey(row.Entry.Status));
             if (!ReferenceEquals(row.StatusForeground, brush))
             {
                 row.StatusForeground = brush;
