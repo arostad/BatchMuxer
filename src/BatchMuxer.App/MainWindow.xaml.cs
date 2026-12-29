@@ -192,6 +192,7 @@ public partial class MainWindow : Window
         EpisodeList.ItemsSource = _episodes;
         CustomRulesList.ItemsSource = _customRules;
         JobQueueList.ItemsSource = _jobQueue;
+        InitializeEpisodeMultiSelect();
 
         foreach (var entry in JobQueueStore.Load())
         {
@@ -860,7 +861,7 @@ public partial class MainWindow : Window
         }
 
 
-        if (EpisodeList.SelectedItem is not EpisodeItem item || item.Probe is null || item.Plan is null || _muxing)
+        if (PreviewEpisode is not EpisodeItem item || item.Probe is null || item.Plan is null || _muxing)
         {
             ShowSelected();
             return;
@@ -1067,7 +1068,7 @@ public partial class MainWindow : Window
             return;
         }
 
-        if (EpisodeList.SelectedItem is not EpisodeItem item || item.Probe is null || item.Plan is null || _muxing)
+        if (PreviewEpisode is not EpisodeItem item || item.Probe is null || item.Plan is null || _muxing)
         {
             CancelRenameEdit(box);
             return;
@@ -1178,7 +1179,7 @@ public partial class MainWindow : Window
 
     private async Task ToggleChaptersAsync(CheckBox box, CompareRow row)
     {
-        if (EpisodeList.SelectedItem is not EpisodeItem item || item.Plan is null || !HasChapters(item) || _muxing)
+        if (PreviewEpisode is not EpisodeItem item || item.Plan is null || !HasChapters(item) || _muxing)
         {
             ShowSelected();
             return;
@@ -1431,7 +1432,6 @@ public partial class MainWindow : Window
         CompareList.ItemsSource = rows;
     }
 
-    private void EpisodeList_SelectionChanged(object sender, SelectionChangedEventArgs e) => ShowSelected();
 
     /// <summary>Checked episodes in list order; unchecked episodes are skipped by the multiplex job.</summary>
     private List<EpisodeItem> IncludedEpisodes() =>
@@ -1460,20 +1460,32 @@ public partial class MainWindow : Window
 
     private void EpisodeInclude_Click(object sender, RoutedEventArgs e)
     {
-        // The TwoWay binding updates the episode. This only refreshes the status text and buttons.
-        if (sender is not CheckBox { DataContext: EpisodeItem })
+        if (sender is not CheckBox { DataContext: EpisodeItem item })
         {
             return;
         }
 
-        UpdateEpisodeInclusionUi();
-        if (!_busy && !_scanning)
+        var gesture = _checkboxGesture is { } g && ReferenceEquals(g.Item, item) ? g : null;
+        var selection = gesture?.Selection ?? SelectedEpisodes();
+        var included = item.IsIncluded;
+        if (selection.Contains(item))
         {
-            var included = IncludedEpisodes().Count;
-            StatusBarMessageText.Text = _episodes.Count > 0 && included == 0
-                ? "No episodes checked. Check at least one episode to multiplex."
-                : LoadedEpisodesStatus();
+            foreach (var episode in selection)
+            {
+                if (_episodes.Contains(episode))
+                {
+                    episode.IsIncluded = included;
+                }
+            }
         }
+
+        if (gesture is not null)
+        {
+            RestoreCheckboxSelection(gesture);
+            EndCheckboxGesture(gesture);
+        }
+
+        RefreshEpisodeInclusionStatus();
     }
 
     /// <summary>
@@ -1561,7 +1573,7 @@ public partial class MainWindow : Window
 
     private void ShowSelectedNow()
     {
-        if (EpisodeList.SelectedItem is not EpisodeItem item)
+        if (PreviewEpisode is not EpisodeItem item)
         {
             return;
         }
@@ -2847,16 +2859,34 @@ public partial class MainWindow : Window
             return;
         }
 
-        EpisodeList.SelectedItem = item;
+        ShowEpisodeMenu(container, item, e.GetPosition(container));
+        e.Handled = true;
+    }
+
+    private void ShowEpisodeMenu(ListViewItem container, EpisodeItem item, Windows.Foundation.Point position)
+    {
+        _checkboxGesture = null;
+        SelectContextItem(EpisodeList, item);
+        SetPreviewEpisode(item);
+        var targets = SelectedEpisodes();
         var flyout = new MenuFlyout { XamlRoot = RootGrid.XamlRoot };
 
-        var toggle = new MenuFlyoutItem { Text = item.IsIncluded ? "Uncheck Episode" : "Check Episode" };
-        toggle.Click += (_, _) =>
+        if (targets.Count > 1)
         {
-            item.IsIncluded = !item.IsIncluded;
-            RefreshEpisodeInclusionStatus();
-        };
-        flyout.Items.Add(toggle);
+            var check = new MenuFlyoutItem { Text = "Check Selected", IsEnabled = targets.Any(x => !x.IsIncluded) };
+            check.Click += (_, _) => SetEpisodesIncluded(targets, true);
+            flyout.Items.Add(check);
+
+            var uncheck = new MenuFlyoutItem { Text = "Uncheck Selected", IsEnabled = targets.Any(x => x.IsIncluded) };
+            uncheck.Click += (_, _) => SetEpisodesIncluded(targets, false);
+            flyout.Items.Add(uncheck);
+        }
+        else
+        {
+            var toggle = new MenuFlyoutItem { Text = item.IsIncluded ? "Uncheck Episode" : "Check Episode" };
+            toggle.Click += (_, _) => SetEpisodesIncluded(new[] { item }, !item.IsIncluded);
+            flyout.Items.Add(toggle);
+        }
 
         var checkAll = new MenuFlyoutItem { Text = "Check All", IsEnabled = _episodes.Any(x => !x.IsIncluded) };
         checkAll.Click += (_, _) => SetAllEpisodesIncluded(true);
@@ -2874,11 +2904,20 @@ public partial class MainWindow : Window
         flyout.Items.Add(openLocation);
 
         var remove = new MenuFlyoutItem { Text = "Remove from List", IsEnabled = !_scanning && !_muxing };
-        remove.Click += (_, _) => RemoveEpisodeFromList(item);
+        remove.Click += (_, _) => RemoveEpisodesFromList(targets);
         flyout.Items.Add(remove);
 
-        ShowThemedFlyout(flyout, container, e.GetPosition(container));
-        e.Handled = true;
+        ShowThemedFlyout(flyout, container, position);
+    }
+
+    private void SetEpisodesIncluded(IEnumerable<EpisodeItem> targets, bool included)
+    {
+        foreach (var episode in targets)
+        {
+            episode.IsIncluded = included;
+        }
+
+        RefreshEpisodeInclusionStatus();
     }
 
     private void SetAllEpisodesIncluded(bool included)
@@ -2903,38 +2942,79 @@ public partial class MainWindow : Window
         }
     }
 
-    /// <summary>Removes one episode from the loaded list, keeping selection, preview, and status consistent.</summary>
-    private void RemoveEpisodeFromList(EpisodeItem item)
+    /// <summary>Removes episodes from the loaded list, keeping selection, preview, and status consistent.</summary>
+    private void RemoveEpisodesFromList(IEnumerable<EpisodeItem> items)
     {
         if (_scanning || _muxing)
         {
             return;
         }
 
-        var index = _episodes.IndexOf(item);
-        if (index < 0)
+        var targets = items.Where(_episodes.Contains).ToHashSet();
+        if (targets.Count == 0)
         {
             return;
         }
 
-        if (_episodes.Count == 1)
+        if (targets.Count == _episodes.Count)
         {
             ClearEpisodes_Click(ClearEpisodesButton, new RoutedEventArgs());
             return;
         }
 
-        var wasSelected = ReferenceEquals(EpisodeList.SelectedItem, item);
-        _episodes.RemoveAt(index);
-        _trackOverrides.Remove(item);
-        _chapterOverrides.Remove(item);
-        _trackNameOverrides.Remove(item);
+        var previous = PreviewEpisode;
+        var index = previous is null ? _episodes.IndexOf(_episodes.First(targets.Contains)) : _episodes.IndexOf(previous);
+        var remainingSelection = SelectedEpisodes().Where(x => !targets.Contains(x)).ToList();
 
-        if (wasSelected)
+        _checkboxGesture = null;
+        _removingEpisodes = true;
+        try
         {
-            EpisodeList.SelectedItem = _episodes[Math.Min(index, _episodes.Count - 1)];
-            EpisodeList.ScrollIntoView(EpisodeList.SelectedItem);
+            for (var i = _episodes.Count - 1; i >= 0; i--)
+            {
+                var item = _episodes[i];
+                if (!targets.Contains(item))
+                {
+                    continue;
+                }
+
+                _episodes.RemoveAt(i);
+                _trackOverrides.Remove(item);
+                _chapterOverrides.Remove(item);
+                _trackNameOverrides.Remove(item);
+            }
+
+            EpisodeList.SelectedItems.Clear();
+            if (previous is not null && !targets.Contains(previous))
+            {
+                foreach (var item in remainingSelection)
+                {
+                    EpisodeList.SelectedItems.Add(item);
+                }
+                _previewEpisode = previous;
+            }
+            else if (remainingSelection.Count > 0)
+            {
+                foreach (var item in remainingSelection)
+                {
+                    EpisodeList.SelectedItems.Add(item);
+                }
+                _previewEpisode = remainingSelection[^1];
+                EpisodeList.ScrollIntoView(_previewEpisode);
+            }
+            else
+            {
+                _previewEpisode = _episodes[Math.Clamp(index, 0, _episodes.Count - 1)];
+                EpisodeList.SelectedItems.Add(_previewEpisode);
+                EpisodeList.ScrollIntoView(_previewEpisode);
+            }
+        }
+        finally
+        {
+            _removingEpisodes = false;
         }
 
+        ShowSelected();
         UpdateEpisodeInclusionUi();
         if (!_busy)
         {

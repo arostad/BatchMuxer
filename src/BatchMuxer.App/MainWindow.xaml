@@ -151,7 +151,7 @@
                             Padding="10,2" MinHeight="0" MinWidth="0" Margin="4,0,0,0" VerticalAlignment="Center"
                             ToolTipService.ToolTip="Clear the loaded episode list" />
                 </Grid>
-                <ListView Grid.Row="1" x:Name="EpisodeList" SelectionChanged="EpisodeList_SelectionChanged" SelectionMode="Single" RightTapped="EpisodeList_RightTapped">
+                <ListView Grid.Row="1" x:Name="EpisodeList" SelectionChanged="EpisodeList_SelectionChanged" SelectionMode="Extended" RightTapped="EpisodeList_RightTapped">
                     <ListView.ItemTemplate>
                         <DataTemplate>
                             <!-- Faint divider under each episode so wrapped filenames stay visually separate. Transparent background keeps hover/selection highlight visible. -->
@@ -163,7 +163,7 @@
                                     </Grid.ColumnDefinitions>
                                     <!-- Include this episode in the job; unchecked episodes are dimmed and skipped. -->
                                     <CheckBox Grid.Column="0" MinWidth="0" Padding="0" Margin="0" VerticalAlignment="Center"
-                                              IsChecked="{Binding IsIncluded, Mode=TwoWay}" Click="EpisodeInclude_Click"
+                                              IsChecked="{Binding IsIncluded, Mode=TwoWay}" Click="EpisodeInclude_Click" Loaded="EpisodeInclude_Loaded" Tapped="EpisodeInclude_Tapped" DoubleTapped="EpisodeInclude_DoubleTapped"
                                               ToolTipService.ToolTip="Include this episode when multiplexing" />
                                     <TextBlock Grid.Column="1" Text="{Binding Display}" TextWrapping="Wrap" VerticalAlignment="Center" Opacity="{Binding IncludeOpacity}" />
                                 </Grid>
