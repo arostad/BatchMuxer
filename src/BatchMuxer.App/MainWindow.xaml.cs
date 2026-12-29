@@ -188,6 +188,7 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         AppAccent.Attach(RootGrid);
+        AppAccent.ApplyToMuxButton(MuxButton);
         Title = "BatchMuxer";
 
         EpisodeList.ItemsSource = _episodes;
@@ -1673,7 +1674,7 @@ public partial class MainWindow : Window
             Height = 14,
             IsActive = true,
             VerticalAlignment = VerticalAlignment.Center,
-            Foreground = MuxButton.Foreground,
+            Foreground = AppAccent.ProgressTextBrush(),
         });
         MuxButtonLabel.Text = "Multiplexing…";
         panel.Children.Add(MuxButtonLabel);
@@ -1704,7 +1705,7 @@ public partial class MainWindow : Window
 
     private void UpdateTabVisuals()
     {
-        var accent = LookupBrush("TabActiveIndicatorBrush") ?? new SolidColorBrush(Microsoft.UI.Colors.DodgerBlue);
+        var accent = LookupBrush("TabActiveIndicatorBrush") ?? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 0xE6, 0xB4, 0x22));
         var transparent = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         MultiplexerTabIndicator.Background = _onJobQueueTab ? transparent : accent;
         JobQueueTabIndicator.Background = _onJobQueueTab ? accent : transparent;
@@ -1927,7 +1928,7 @@ public partial class MainWindow : Window
         {
             JobQueueTabBadgeText.Text = activeCount.ToString(System.Globalization.CultureInfo.InvariantCulture);
             JobQueueTabBadge.Background = LookupBrush("StatusProgressFillBrush") ?? JobQueueTabBadge.Background;
-            JobQueueTabBadgeText.Foreground = LookupBrush("AppAccentOnAccentBrush") ?? JobQueueTabBadgeText.Foreground;
+            JobQueueTabBadgeText.Foreground = AppAccent.ProgressTextBrush();
             JobQueueTabBadge.Visibility = Visibility.Visible;
         }
         else if (issueCount > 0)

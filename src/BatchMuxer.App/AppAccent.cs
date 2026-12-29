@@ -37,9 +37,9 @@ internal static partial class AppAccent
         }
     }
 
-    // Link colors from the About window in arostad/IPbind.
-    private static string LinkColor(bool dark) => dark ? "#60CDFF" : "#005FB8";
-    private static string ActiveLinkColor(bool dark) => dark ? "#82D8FF" : "#00478A";
+    private static string LinkColor(bool dark) => dark ? "#E6B422" : "#88690F";
+    private static string HoverLinkColor(bool dark) => dark ? "#F2CC55" : "#6F540B";
+    private static string ActiveLinkColor(bool dark) => dark ? "#F7D985" : "#594308";
 
     public static Brush LinkBrush(bool dark) => new SolidColorBrush(Parse(LinkColor(dark)));
 
@@ -135,29 +135,23 @@ internal static partial class AppAccent
         {
             d[key] = link;
         }
+        var linkHover = new SolidColorBrush(Parse(HoverLinkColor(dark)));
         foreach (var key in new[]
         {
-            "HyperlinkPointerOverForegroundThemeBrush", "HyperlinkPressedForegroundThemeBrush",
-            "HyperlinkButtonForegroundPointerOver", "HyperlinkButtonForegroundPressed",
-            "HyperlinkForegroundPointerOver", "HyperlinkForegroundPressed",
+            "HyperlinkPointerOverForegroundThemeBrush", "HyperlinkButtonForegroundPointerOver", "HyperlinkForegroundPointerOver",
+        })
+        {
+            d[key] = linkHover;
+        }
+        foreach (var key in new[]
+        {
+            "HyperlinkPressedForegroundThemeBrush", "HyperlinkButtonForegroundPressed", "HyperlinkForegroundPressed",
         })
         {
             d[key] = active;
         }
-    }
 
-    public static void SetProgressText(Microsoft.UI.Xaml.Controls.TextBlock label, double percent, bool dark)
-    {
-        // Use contrasting text based on which part covers the center of the label.
-        var onFill = percent >= 50;
-        if (onFill)
-        {
-            label.Foreground = (Brush)((ResourceDictionary)Application.Current.Resources.ThemeDictionaries[dark ? "Dark" : "Light"])["AppAccentOnAccentBrush"];
-        }
-        else
-        {
-            label.Foreground = new SolidColorBrush(Microsoft.UI.Colors.White);
-        }
+        ApplyGoldResources(d);
     }
 
     private static Color Parse(string hex)
