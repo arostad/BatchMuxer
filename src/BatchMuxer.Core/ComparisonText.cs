@@ -44,7 +44,7 @@ public sealed record ComparisonText(
         var parts = new List<string>(4);
         if (!string.Equals(Name(before), Name(after), StringComparison.Ordinal))
         {
-            parts.Add(Name(after).Length == 0 ? "Removed name" : Name(before).Length == 0 ? "Named" : "Renamed");
+            parts.Add(Name(after).Length == 0 ? "Removed track name" : Name(before).Length == 0 ? "Named track" : "Renamed track");
         }
 
         if (after.Changes.HasFlag(TrackChange.Reordered))
@@ -56,7 +56,7 @@ public sealed record ComparisonText(
 
         if (!string.Equals(before.Language, after.Language, StringComparison.Ordinal))
         {
-            parts.Add($"Language changed {before.Language} → {after.Language}");
+            parts.Add($"Language tag changed {before.Language} → {after.Language}");
         }
 
         var flags = new List<string>();
@@ -100,7 +100,7 @@ public sealed record ComparisonText(
         var changed = other is not null && !string.Equals(name, Name(other), StringComparison.Ordinal);
         // An empty source name has nothing to highlight when the output adds a name.
         var addedName = status is not null && name.Length == 0;
-        b.Add(name.Length == 0 ? "(no name)" : name, changed && !addedName);
+        b.Add(name.Length == 0 ? "(no track name)" : name, changed && !addedName);
         if (status is not null)
         {
             b.Add($"  —  {status}");
