@@ -163,7 +163,7 @@
                                     </Grid.ColumnDefinitions>
                                     <!-- Include this episode in the job; unchecked episodes are dimmed and skipped. -->
                                     <CheckBox Grid.Column="0" MinWidth="0" Padding="0" Margin="0" VerticalAlignment="Center"
-                                              IsChecked="{Binding IsIncluded, Mode=OneWay}" Click="EpisodeInclude_Click"
+                                              IsChecked="{Binding IsIncluded, Mode=TwoWay}" Click="EpisodeInclude_Click"
                                               ToolTipService.ToolTip="Include this episode when multiplexing" />
                                     <TextBlock Grid.Column="1" Text="{Binding Display}" TextWrapping="Wrap" VerticalAlignment="Center" Opacity="{Binding IncludeOpacity}" />
                                 </Grid>

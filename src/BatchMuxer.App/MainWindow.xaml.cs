@@ -1460,12 +1460,12 @@ public partial class MainWindow : Window
 
     private void EpisodeInclude_Click(object sender, RoutedEventArgs e)
     {
-        if (sender is not CheckBox { DataContext: EpisodeItem item } box)
+        // The TwoWay binding updates the episode. This only refreshes the status text and buttons.
+        if (sender is not CheckBox { DataContext: EpisodeItem })
         {
             return;
         }
 
-        item.IsIncluded = box.IsChecked == true;
         UpdateEpisodeInclusionUi();
         if (!_busy && !_scanning)
         {
