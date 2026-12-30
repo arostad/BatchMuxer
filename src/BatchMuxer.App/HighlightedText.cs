@@ -172,11 +172,11 @@ public sealed partial class HighlightedText : Grid
         }
         else if (Side == "After")
         {
-            brush = Brush(ActualTheme == ElementTheme.Dark ? 0xFF8E2D35 : 0xFFF7B8BC);
+            brush = Brush(ActualTheme == ElementTheme.Dark ? 0xFF9A2232 : 0xFFFFB5BB);
         }
         else
         {
-            brush = Brush(ActualTheme == ElementTheme.Dark ? 0xFF705A00 : 0xFFFFE066);
+            brush = Brush(ActualTheme == ElementTheme.Dark ? 0xFF745900 : 0xFFFFDF4A);
         }
 
         foreach (var border in _highlighted)

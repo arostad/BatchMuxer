@@ -37,9 +37,9 @@ internal static partial class AppAccent
         }
     }
 
-    private static string LinkColor(bool dark) => dark ? "#E6B422" : "#88690F";
-    private static string HoverLinkColor(bool dark) => dark ? "#F2CC55" : "#6F540B";
-    private static string ActiveLinkColor(bool dark) => dark ? "#F7D985" : "#594308";
+    private static string LinkColor(bool dark) => dark ? "#EFB100" : "#8E6700";
+    private static string HoverLinkColor(bool dark) => dark ? "#FACA34" : "#745300";
+    private static string ActiveLinkColor(bool dark) => dark ? "#FDD877" : "#5D4200";
 
     public static Brush LinkBrush(bool dark) => new SolidColorBrush(Parse(LinkColor(dark)));
 

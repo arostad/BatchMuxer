@@ -645,12 +645,12 @@ public sealed class SettingsDialog
     {
         var dark = (_depStatus.XamlRoot is null ? _currentTheme() : _depStatus.ActualTheme) == ElementTheme.Dark;
         _depStatus.Foreground = _depFound
-            ? (dark ? Rgb(0x6C, 0xCB, 0x5F) : Rgb(0x2E, 0x7D, 0x32))
-            : (dark ? Rgb(0xFF, 0x99, 0xA4) : Rgb(0xC4, 0x2B, 0x1C));
+            ? (dark ? Rgb(0x3F, 0xCE, 0x4E) : Rgb(0x00, 0x7F, 0x25))
+            : (dark ? Rgb(0xFF, 0x93, 0xA2) : Rgb(0xD6, 0x07, 0x00));
         _depLink.Foreground = AppAccent.LinkBrush(dark);
         if (_depUpdate.Tag is MkvToolNixUpdateStatus.Outdated)
         {
-            _depUpdate.Foreground = dark ? Rgb(0xFC, 0xE1, 0x00) : Rgb(0x8A, 0x6D, 0x00);
+            _depUpdate.Foreground = dark ? Rgb(0xFF, 0xE0, 0x00) : Rgb(0x90, 0x6C, 0x00);
         }
         else
         {

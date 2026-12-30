@@ -1705,7 +1705,7 @@ public partial class MainWindow : Window
 
     private void UpdateTabVisuals()
     {
-        var accent = LookupBrush("TabActiveIndicatorBrush") ?? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 0xE6, 0xB4, 0x22));
+        var accent = LookupBrush("TabActiveIndicatorBrush") ?? new SolidColorBrush(Microsoft.UI.ColorHelper.FromArgb(255, 0xEF, 0xB1, 0x00));
         var transparent = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
         MultiplexerTabIndicator.Background = _onJobQueueTab ? transparent : accent;
         JobQueueTabIndicator.Background = _onJobQueueTab ? accent : transparent;
@@ -2443,7 +2443,7 @@ public partial class MainWindow : Window
                 var failed = result.Issues.Where(i => i.Severity == MuxIssueSeverity.Error).Select(i => i.FilePath).Distinct(StringComparer.OrdinalIgnoreCase).Count();
                 await ShowMuxResultAsync(
                     "\uEA39",
-                    ColorHelper.FromArgb(255, 0xEF, 0x44, 0x44),
+                    ColorHelper.FromArgb(255, 0xFF, 0x2B, 0x3A),
                     "Multiplexing finished with errors",
                     $"{result.Done} of {result.TotalFiles} {Files(result.TotalFiles)} multiplexed successfully. {failed} failed. Review the details, then click Acknowledge.");
             }
@@ -2451,7 +2451,7 @@ public partial class MainWindow : Window
             {
                 await ShowMuxResultAsync(
                     "\uE7BA",
-                    ColorHelper.FromArgb(255, 0xF5, 0x9E, 0x0B),
+                    ColorHelper.FromArgb(255, 0xFF, 0x99, 0x00),
                     "Multiplexing completed with warnings",
                     $"{result.Done} of {result.TotalFiles} {Files(result.TotalFiles)} multiplexed. {warningCount} warning{(warningCount == 1 ? "" : "s")}. Review the details, then click Acknowledge.");
             }
@@ -2467,7 +2467,7 @@ public partial class MainWindow : Window
         var successBody = result.Done == 1
             ? "1 file multiplexed successfully."
             : $"All {result.Done} files multiplexed successfully.";
-        await ShowMuxResultAsync("\uE73E", ColorHelper.FromArgb(255, 0x22, 0xC5, 0x5E), "Multiplexing complete!", successBody);
+        await ShowMuxResultAsync("\uE73E", ColorHelper.FromArgb(255, 0x00, 0xC9, 0x4F), "Multiplexing complete!", successBody);
     }
 
     private static string Files(int count) => count == 1 ? "file" : "files";

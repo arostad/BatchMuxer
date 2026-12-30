@@ -192,7 +192,7 @@
                         <StackPanel>
                             <TextBlock Text="After (red in)" Foreground="{ThemeResource AfterHeaderForegroundBrush}" Style="{StaticResource SubtitleTextBlockStyle}" />
                             <TextBlock x:Name="AfterOutputName" Foreground="{ThemeResource AfterHeaderForegroundBrush}" FontWeight="SemiBold" TextWrapping="Wrap" Visibility="Collapsed" />
-                            <TextBlock x:Name="AfterOutputFolder" Foreground="{ThemeResource AfterHeaderForegroundBrush}" Opacity="0.8" TextWrapping="Wrap" Visibility="Collapsed" />
+                            <TextBlock x:Name="AfterOutputFolder" Foreground="{ThemeResource AfterHeaderForegroundBrush}" Opacity="0.84" TextWrapping="Wrap" Visibility="Collapsed" />
                         </StackPanel>
                     </Border>
                 </Grid>

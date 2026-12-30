@@ -12,7 +12,7 @@ internal static partial class AppAccent
 {
     private static void ApplyGoldResources(ResourceDictionary d)
     {
-        var gold = new SolidColorBrush(Parse("#E6B422"));
+        var gold = new SolidColorBrush(Parse("#EFB100"));
         foreach (var key in new[]
         {
             "StatusProgressFillBrush", "ProgressBarForeground", "ProgressBarForegroundThemeBrush",
@@ -36,9 +36,9 @@ internal static partial class AppAccent
             var d = new ResourceDictionary();
             foreach (var (suffix, color) in new[]
             {
-                ("", "#E6B422"),
-                ("PointerOver", "#F2CC55"),
-                ("Pressed", "#C99B16"),
+                ("", "#EFB100"),
+                ("PointerOver", "#FACA34"),
+                ("Pressed", "#D29900"),
             })
             {
                 var brush = new SolidColorBrush(Parse(color));
