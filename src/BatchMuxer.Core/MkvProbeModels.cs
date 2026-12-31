@@ -1,4 +1,5 @@
 using System.Text.Json;
+
 using System.Text.Json.Serialization;
 
 namespace BatchMuxer.Core;
@@ -95,10 +96,20 @@ public sealed class MkvTrack
 
     [JsonIgnore]
     public bool IsSubtitle => string.Equals(Type, "subtitles", StringComparison.OrdinalIgnoreCase);
+    /// <summary>Language used for planning when the stored language is undefined and English was detected; null otherwise.</summary>
+    [JsonIgnore]
+    public string? InferredLanguage { get; set; }
+
+    /// <summary>Why the undefined language was treated as English, shown in the Before pane.</summary>
+    [JsonIgnore]
+    public string? LanguageInferenceNote { get; set; }
 }
 
 public sealed class MkvTrackProperties
 {
+    [JsonPropertyName("number")]
+    public int? Number { get; set; }
+
     [JsonPropertyName("codec_id")]
     public string? CodecId { get; set; }
 

@@ -166,6 +166,7 @@ public partial class MainWindow : Window
 {
     private readonly AppSettings _settings = SettingsStore.Load();
     private readonly ObservableCollection<EpisodeItem> _episodes = [];
+    private readonly List<LanguageCorrection> _languageCorrections = [];
     private readonly ObservableCollection<string> _customRules = [];
     private SeasonScan? _scan;
     private readonly IssueAckTracker _issues = new();
@@ -573,6 +574,7 @@ public partial class MainWindow : Window
             OutputFolderBox.Text = _settings.DefaultOutputFolder ?? string.Empty;
             Rules.Naming.OutputRootOverride = null;
             _loading = false;
+            _languageCorrections.Clear();
             _scan = await Task.Run(() => ReleaseInfoWriter.Scan(path));
             loaded = true;
             var mkvLocation = MkvMergeLocator.Resolve(_settings.MkvMergePathOverride);
@@ -593,6 +595,10 @@ public partial class MainWindow : Window
                     {
                         var outcome = await runner.ProbeDetailedAsync(source.InputPath, item.Label);
                         item.Probe = outcome.Identification;
+                        if (item.Probe is not null)
+                        {
+                            _languageCorrections.AddRange(await UndefinedLanguageDetector.ApplyAsync(item.Probe, source.InputPath, item.Label, mkvmerge));
+                        }
                         if (outcome.Issue is { } issue)
                         {
                             scanIssues.Add(issue);
@@ -656,6 +662,7 @@ public partial class MainWindow : Window
             await WarnAboutMissingEpisodesAsync();
             await PromptNamedExtraSubtitlesAsync();
             await WarnAboutChaptersAsync();
+            await ShowLanguageCorrectionSummaryAsync();
         }
     }
 
@@ -2913,6 +2920,10 @@ public partial class MainWindow : Window
                 try
                 {
                     item.Probe = (await runner.ProbeDetailedAsync(source.InputPath, item.Label)).Identification;
+                    if (item.Probe is not null)
+                    {
+                        await UndefinedLanguageDetector.ApplyAsync(item.Probe, source.InputPath, item.Label, _settings.MkvMergePathOverride);
+                    }
                 }
                 catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException or System.Text.Json.JsonException)
                 {
@@ -3142,6 +3153,56 @@ private MenuFlyout? _testQueueFlyout;
         ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer).Invoke();
     }
 
+    /// <summary>One summary per season of undefined-language tracks that were treated as English.</summary>
+    private async Task ShowLanguageCorrectionSummaryAsync()
+    {
+        if (_languageCorrections.Count == 0 || _dialogOpen)
+        {
+            return;
+        }
+
+        var lines = new List<string>();
+        var verified = _languageCorrections.Where(c => c.VerifiedFromText).ToList();
+        var guessed = _languageCorrections.Where(c => !c.VerifiedFromText).ToList();
+        if (verified.Count > 0)
+        {
+            lines.Add("Verified from subtitle text:");
+            foreach (var group in verified.GroupBy(c => (c.TrackType, Name: c.TrackName ?? "", c.Note)))
+            {
+                var episodes = string.Join(", ", group.Select(c => c.EpisodeLabel).Distinct());
+                var name = string.IsNullOrWhiteSpace(group.Key.Name) ? "(no track name)" : group.Key.Name;
+                lines.Add("  " + group.Key.TrackType + " " + (char)34 + name + (char)34 + ": " + group.Key.Note + " (" + group.Count() + (group.Count() == 1 ? " track" : " tracks") + ": " + episodes + ")");
+            }
+
+            lines.Add("");
+        }
+
+        if (guessed.Count > 0)
+        {
+            lines.Add("Guessed from track name, check after muxing:");
+            foreach (var group in guessed.GroupBy(c => (c.TrackType, Name: c.TrackName ?? "")))
+            {
+                var episodes = string.Join(", ", group.Select(c => c.EpisodeLabel).Distinct());
+                var name = string.IsNullOrWhiteSpace(group.Key.Name) ? "(no track name)" : group.Key.Name;
+                lines.Add("  " + group.Key.TrackType + " " + (char)34 + name + (char)34 + " (" + group.Count() + (group.Count() == 1 ? " track" : " tracks") + ": " + episodes + ")");
+            }
+        }
+
+        var dialog = new ContentDialog
+        {
+            Title = "Undefined language treated as English",
+            Content = new ScrollViewer
+            {
+                Content = new TextBlock { Text = string.Join(Environment.NewLine, lines).Trim(), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
+                MaxHeight = 480,
+                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            },
+            CloseButtonText = "OK",
+            XamlRoot = RootGrid.XamlRoot,
+            RequestedTheme = RootGrid.ActualTheme,
+        };
+        await AppAccent.ShowDialogAsync(dialog);
+    }
     private void JobQueueList_RightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         if (ContainerFromSource<ListViewItem>(e.OriginalSource, JobQueueList) is not { } container

@@ -47,6 +47,9 @@ public sealed class PlannedTrack
     public SubtitleCategory Category { get; init; }
     public string? DropReason { get; init; }
 
+    /// <summary>Why an undefined source language was treated as English; null when it was not.</summary>
+    public string? LanguageNote { get; init; }
+
     /// <summary>Position in the output, or -1 when dropped.</summary>
     public int OutputIndex { get; init; } = -1;
 
@@ -146,7 +149,7 @@ public static class TrackPlanner
                     continue;
                 }
 
-                if (config.DropNonEnglishSubtitles && rule is null && !config.IsPreferredLanguage(track.Properties.Language, track.Properties.LanguageIetf))
+                if (config.DropNonEnglishSubtitles && rule is null && !config.IsPreferredLanguage(track.InferredLanguage ?? track.Properties.Language, track.InferredLanguage ?? track.Properties.LanguageIetf))
                 {
                     decisions[track.Id] = Decision.Drop("non-preferred language");
                     continue;
@@ -198,7 +201,7 @@ public static class TrackPlanner
         ordered.AddRange(keptSubs.Select(s => s.Track));
 
         var firstAudioLanguage = keptAudio.Count > 0
-            ? LanguageCodes.Normalize(keptAudio[0].Properties.LanguageIetf ?? keptAudio[0].Properties.Language)
+            ? LanguageCodes.Normalize(keptAudio[0].InferredLanguage ?? keptAudio[0].Properties.LanguageIetf ?? keptAudio[0].Properties.Language)
             : "und";
         string? originalLanguage = config.OriginalLanguageMode switch
         {
@@ -216,7 +219,7 @@ public static class TrackPlanner
             var t = ordered[i];
             var p = t.Properties;
             var category = categoryById.GetValueOrDefault(t.Id, SubtitleCategory.None);
-            var language = LanguageCodes.Normalize(p.LanguageIetf ?? p.Language);
+            var language = LanguageCodes.Normalize(t.InferredLanguage ?? p.LanguageIetf ?? p.Language);
             var name = string.IsNullOrEmpty(p.TrackName) ? null : p.TrackName;
             var forcedFlag = p.ForcedTrack ?? false;
             var hi = p.FlagHearingImpaired ?? false;
@@ -284,6 +287,7 @@ public static class TrackPlanner
                 Changes = changes,
                 Category = category,
                 OutputIndex = i,
+                LanguageNote = t.LanguageInferenceNote,
             });
         }
 
@@ -761,7 +765,7 @@ public static class TrackPlanner
             return false;
         }
 
-        if (config.DropNonEnglishSubtitles && !config.IsPreferredLanguage(track.Properties.Language, track.Properties.LanguageIetf))
+        if (config.DropNonEnglishSubtitles && !config.IsPreferredLanguage(track.InferredLanguage ?? track.Properties.Language, track.InferredLanguage ?? track.Properties.LanguageIetf))
         {
             return false;
         }

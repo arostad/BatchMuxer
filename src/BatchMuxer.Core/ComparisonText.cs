@@ -57,6 +57,10 @@ public sealed record ComparisonText(
         if (!string.Equals(before.Language, after.Language, StringComparison.Ordinal))
         {
             parts.Add($"Language tag changed {before.Language} → {after.Language}");
+            if (!string.IsNullOrWhiteSpace(after.LanguageNote))
+            {
+                parts[^1] += $" ({after.LanguageNote})";
+            }
         }
 
         var flags = new List<string>();

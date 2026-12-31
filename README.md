@@ -31,6 +31,7 @@ App created by [Andy Rostad](https://github.com/arostad).  Released under the [M
   - You can change the default name for each of these three kinds in Settings.
 - Custom rules keep subtitle tracks by exact name or regular expression, such as `Notes About Nothing`, and preserve their names.
 - Video tracks with an undefined language (`und` or `zxx`) are set to English. You can choose a different default.
+- Text subtitles tagged `und`, `zxx`, or with no language are checked from a sample of their text. If the text is English, they are treated as English and the usual subtitle rules apply. Image subtitles and audio tagged `und` are treated as English only when the track name says English. The Before pane says why, and one summary dialog lists the changes when the season loads.
 - The original-language flag can follow the first kept audio track, use a language you choose, or be turned off.
 - Chapters can be kept or dropped. Global and track tags are removed, and the container title is cleared, unless you turn those options off.
 
