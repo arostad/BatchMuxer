@@ -163,7 +163,7 @@ public sealed class UndefinedLanguageDetectorTests
             File.WriteAllText(eng, English, new UTF8Encoding(false));
             File.WriteAllText(fre, French, new UTF8Encoding(false));
             var video = Path.Combine(dir, "base.mkv");
-            Run("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=5", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "2", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", video);
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "TestMedia", "tiny.mkv"), video, true);
             var mkv = Path.Combine(dir, "test.mkv");
             Run(MkvMerge, "-o", mkv, "--language", "1:und", "--track-name", "1:English", video, "--language", "0:und", "--track-name", "0:English [CC]", eng, "--language", "0:und", "--track-name", "0:French", fre);
             Assert.True(File.Exists(mkv));
@@ -233,7 +233,7 @@ public sealed class UndefinedLanguageDetectorTests
             var eng = Path.Combine(dir, "eng.srt");
             File.WriteAllText(eng, English, new UTF8Encoding(false));
             var video = Path.Combine(dir, "base.mkv");
-            Run("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=160x120:rate=5", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "2", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", video);
+            File.Copy(Path.Combine(AppContext.BaseDirectory, "TestMedia", "tiny.mkv"), video, true);
             var mkv = Path.Combine(dir, "test.mkv");
             Run(MkvMerge, "-o", mkv, video, "--compression", "0:" + compression, "--language", "0:und", "--track-name", "0:English [CC]", eng);
             Assert.True(File.Exists(mkv));

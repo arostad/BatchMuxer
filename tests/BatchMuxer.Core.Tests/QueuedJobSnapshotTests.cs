@@ -11,15 +11,7 @@ public sealed class QueuedJobSnapshotTests
 
     private static void MakeTinyMkv(string path)
     {
-        var psi = new ProcessStartInfo("ffmpeg") { UseShellExecute = false, CreateNoWindow = true };
-        foreach (var a in new[] { "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=320x240:rate=24", "-f", "lavfi", "-i", "sine=frequency=440", "-t", "2", "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac", path })
-        {
-            psi.ArgumentList.Add(a);
-        }
-
-        using var ff = Process.Start(psi)!;
-        ff.WaitForExit();
-        Assert.True(File.Exists(path), "ffmpeg did not create " + path);
+        File.Copy(Path.Combine(AppContext.BaseDirectory, "TestMedia", "tiny.mkv"), path, true);
     }
 
     [Theory]

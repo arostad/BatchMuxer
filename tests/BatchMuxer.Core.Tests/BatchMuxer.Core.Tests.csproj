@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <None Include="Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="TestMedia\**" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="..\..\src\BatchMuxer.App\App.xaml" LogicalName="BatchMuxer.App.xaml" />
