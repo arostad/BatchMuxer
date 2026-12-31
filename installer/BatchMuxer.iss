@@ -61,7 +61,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
-Name: "updatecheck"; Description: "Check for updates at launch (anonymous country and region count only)"; GroupDescription: "Updates:"
+Name: "updatecheck"; Description: "Check for updates at launch (recommended)"; GroupDescription: "Updates:"
 
 [Files]
 ; Everything in the publish folder, which CI signs before compiling this installer.

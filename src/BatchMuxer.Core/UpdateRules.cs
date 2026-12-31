@@ -143,11 +143,39 @@ public static partial class UpdateRules
     public const string PortableAssetName = "BatchMuxer-Portable.exe";
     public const string SkipUpdatePingEnvVar = "BATCHMUXER_SKIP_UPDATE_PING";
 
-    /// <summary>Fleet-standard About dialog privacy disclaimer (Standards.md v0.1.63).</summary>
+    /// <summary>Fleet-standard About dialog privacy disclaimer (Standards v0.1.70).</summary>
     public const string PrivacyDisclaimer =
         "Each update check sends one anonymous request to the BatchMuxer update server. "
         + "It counts only the country and region the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. "
-        + "Your IP address is never stored, and no identifiers, cookies, or telemetry are used.";
+        + "Your IP address is never stored; to avoid counting repeat checks, the server keeps a one-way scrambled code for up to one day, then deletes it. "
+        + "No identifiers, cookies, or telemetry are used.";
+
+    /// <summary>Query marker for a check that the update server serves but does not count.</summary>
+    public const string NotCountedQuery = "count=0";
+
+    /// <summary>The local calendar date key stored as the last counted check (yyyy-MM-dd).</summary>
+    public static string LocalDateKey(DateTime localNow) =>
+        localNow.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+
+    /// <summary>
+    /// Once-a-day counting: true when this check is the first of the local day. A missing, unreadable,
+    /// or different saved date means the check is counted.
+    /// </summary>
+    public static bool IsCountedCheck(string? lastCountedLocalDate, DateTime localNow)
+    {
+        var saved = lastCountedLocalDate?.Trim();
+        if (string.IsNullOrEmpty(saved)
+            || !DateTime.TryParseExact(saved, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _))
+        {
+            return true;
+        }
+
+        return !string.Equals(saved, LocalDateKey(localNow), StringComparison.Ordinal);
+    }
+
+    /// <summary>Worker version URL for a counted check, or with count=0 for a later check on the same local day.</summary>
+    public static string WorkerCheckUrl(bool counted) =>
+        counted ? WorkerVersionUrl : WorkerVersionUrl + "?" + NotCountedQuery;
 
     /// <summary>Returns true when BATCHMUXER_SKIP_UPDATE_PING=1 (or true/yes), used by automated tests and CI runs.</summary>
     public static bool ShouldSkipUpdatePing(Func<string, string?>? getEnv = null)
@@ -336,11 +364,30 @@ public sealed class UpdateClient : IDisposable
 
     public void Dispose() => _http.Dispose();
 
-    /// <summary>Worker first (this GET is the anonymous usage ping), then GitHub Releases.</summary>
-    public async Task<UpdateCheckResult> CheckAsync(string? currentVersion, CancellationToken cancellationToken = default)
+    /// <summary>Once-a-day counting state kept in app settings: the local date of the last counted check.</summary>
+    public sealed class UpdateCountState
     {
+        public required Func<string?> GetLastCountedLocalDate { get; init; }
+        public required Action<string> RecordCountedLocalDate { get; init; }
+        public Func<DateTime> LocalNow { get; init; } = static () => DateTime.Now;
+    }
+
+    /// <summary>Worker first (this GET is the anonymous usage ping), then GitHub Releases. Every check is counted.</summary>
+    public Task<UpdateCheckResult> CheckAsync(string? currentVersion, CancellationToken cancellationToken = default) =>
+        CheckAsync(currentVersion, null, cancellationToken);
+
+    /// <summary>
+    /// Worker first, then GitHub Releases. With <paramref name="countState"/>, only the first check of each local
+    /// day is a counted check; later checks that day add count=0. The date is recorded only after a successful
+    /// Worker response to a counted check. Without it, the check is counted.
+    /// </summary>
+    public async Task<UpdateCheckResult> CheckAsync(string? currentVersion, UpdateCountState? countState, CancellationToken cancellationToken = default)
+    {
+        var now = countState?.LocalNow() ?? DateTime.Now;
+        var counted = countState is null || UpdateRules.IsCountedCheck(countState.GetLastCountedLocalDate(), now);
+        var workerUrl = UpdateRules.WorkerCheckUrl(counted);
         string? lastError = null;
-        foreach (var (url, source) in new[] { (UpdateRules.WorkerVersionUrl, "update server"), (UpdateRules.GitHubVersionUrl, "GitHub Releases") })
+        foreach (var (url, source) in new[] { (workerUrl, "update server"), (UpdateRules.GitHubVersionUrl, "GitHub Releases") })
         {
             try
             {
@@ -349,6 +396,11 @@ public sealed class UpdateClient : IDisposable
                 var text = await ReadSmallTextAsync(url, 1024, timeout.Token).ConfigureAwait(false);
                 if (AppVersion.TryParseVersionFile(text, out var remote) && remote is not null)
                 {
+                    if (counted && countState is not null && source == "update server")
+                    {
+                        countState.RecordCountedLocalDate(UpdateRules.LocalDateKey(now));
+                    }
+
                     return new UpdateCheckResult(remote, remote.ToString(), UpdateRules.IsNewer(remote.ToString(), currentVersion), null, source);
                 }
 

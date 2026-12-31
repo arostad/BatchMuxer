@@ -447,8 +447,17 @@ public sealed class AboutWindow : Window
         SetStatus("Checking…");
         try
         {
+            var countState = new UpdateClient.UpdateCountState
+            {
+                GetLastCountedLocalDate = () => _settings.LastCountedUpdateCheckDate,
+                RecordCountedLocalDate = date =>
+                {
+                    _settings.LastCountedUpdateCheckDate = date;
+                    SettingsStore.Save(_settings);
+                },
+            };
             using var client = new UpdateClient(UpdateInstaller.CurrentVersionText);
-            var result = await client.CheckAsync(UpdateInstaller.CurrentVersionText);
+            var result = await client.CheckAsync(UpdateInstaller.CurrentVersionText, countState);
             ShowCheckResult(result);
         }
         finally

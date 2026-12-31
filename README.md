@@ -68,9 +68,16 @@ Both downloads are digitally signed. SHA-256 checksums are included with the [la
 
 When update checks are enabled, BatchMuxer fetches `version.txt` from `batchmuxer-update-pings.dataspike.workers.dev` (falling back to GitHub Releases if the update server is unreachable):
 
-- It records only a daily count of update checks by **country and region**.
-- IP addresses and user-agent strings are never stored.
-- Cloudflare or GitHub sees your IP address during the connection, as with any web request.
+- Each counted update check adds to a daily count by country and region only.
+- The app asks to be counted at most once per day. Its later checks that day still look for updates but are not counted.
+- The IP address and User-Agent are never stored.
+- To limit repeat counting, the server turns the request's IP address into a one-way scrambled code with a key that changes every day. It keeps that code for up to one day, then deletes it.
+- One internet address can add at most 20 counted checks per day.
+- No identifiers, cookies, or telemetry are used.
+- The automatic check can be turned off in the installer and in the About window.
+- If the update server can't be reached, the app asks GitHub for version.txt instead.
+- Cloudflare or GitHub sees the IP address during the connection, as with any web request.
+- Update files download from GitHub only after the user chooses to update.
 - You can opt out in the installer, the **About** dialog, or **Settings → General** (or set `BATCHMUXER_SKIP_UPDATE_PING=1` for automated runs).
 
 ## Credits

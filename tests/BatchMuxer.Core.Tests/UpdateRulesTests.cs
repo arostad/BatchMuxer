@@ -242,10 +242,109 @@ public class UpdateRulesTests
         Assert.Equal(
             "Each update check sends one anonymous request to the BatchMuxer update server. "
             + "It counts only the country and region the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. "
-            + "Your IP address is never stored, and no identifiers, cookies, or telemetry are used.",
+            + "Your IP address is never stored; to avoid counting repeat checks, the server keeps a one-way scrambled code for up to one day, then deletes it. "
+            + "No identifiers, cookies, or telemetry are used.",
             text);
         Assert.Contains("country and region", text, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("state/province", text, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("state or province", text, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private sealed class MemoryCountState
+    {
+        public string? Last;
+        public DateTime Now = new(2026, 12, 31, 9, 0, 0, DateTimeKind.Local);
+        public int Records;
+
+        public UpdateClient.UpdateCountState State => new()
+        {
+            GetLastCountedLocalDate = () => Last,
+            RecordCountedLocalDate = d => { Last = d; Records++; },
+            LocalNow = () => Now,
+        };
+    }
+
+    private static bool IsNotCounted(Uri uri) =>
+        uri.Query.TrimStart('?').Split('&').Contains("count=0");
+
+    [Fact]
+    public async Task FirstCheckOfLocalDayIsCountedAndRecordsTheDate()
+    {
+        var handler = new ScriptedHandler(_ => Text(HttpStatusCode.OK, "1.1.2\n"));
+        using var client = new UpdateClient("1.1.1", handler);
+        var mem = new MemoryCountState();
+        var result = await client.CheckAsync("1.1.1", mem.State);
+        Assert.True(result.Succeeded);
+        var req = Assert.Single(handler.Requests);
+        Assert.Equal("batchmuxer-update-pings.dataspike.workers.dev", req.Uri.Host);
+        Assert.False(IsNotCounted(req.Uri));
+        Assert.StartsWith("t=", req.Uri.Query.TrimStart('?'));
+        Assert.Equal("2026-12-31", mem.Last);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task LaterCheckSameLocalDaySendsCountZero(bool manual)
+    {
+        var handler = new ScriptedHandler(_ => Text(HttpStatusCode.OK, "1.1.2\n"));
+        using var client = new UpdateClient("1.1.1", handler);
+        var mem = new MemoryCountState { Last = "2026-12-31" };
+        // Launch checks and the manual About check share this path; the flag only documents both callers.
+        _ = manual;
+        var result = await client.CheckAsync("1.1.1", mem.State);
+        Assert.True(result.Succeeded);
+        var req = Assert.Single(handler.Requests);
+        Assert.True(IsNotCounted(req.Uri));
+        Assert.Contains("t=", req.Uri.Query);
+        Assert.Equal("2026-12-31", mem.Last);
+        Assert.Equal(0, mem.Records);
+    }
+
+    [Fact]
+    public async Task NextLocalDayIsCountedAgain()
+    {
+        var handler = new ScriptedHandler(_ => Text(HttpStatusCode.OK, "1.1.2\n"));
+        using var client = new UpdateClient("1.1.1", handler);
+        var mem = new MemoryCountState { Last = "2026-12-31", Now = new DateTime(2027, 1, 1, 0, 5, 0, DateTimeKind.Local) };
+        var result = await client.CheckAsync("1.1.1", mem.State);
+        Assert.True(result.Succeeded);
+        Assert.False(IsNotCounted(Assert.Single(handler.Requests).Uri));
+        Assert.Equal("2027-01-01", mem.Last);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("yesterday")]
+    [InlineData("12/31/2026")]
+    public void MissingOrUnreadableSavedDateIsCounted(string? saved)
+    {
+        Assert.True(UpdateRules.IsCountedCheck(saved, new DateTime(2026, 12, 31)));
+        Assert.False(UpdateRules.IsCountedCheck("2026-12-31", new DateTime(2026, 12, 31, 23, 59, 0)));
+        Assert.True(UpdateRules.IsCountedCheck("2026-12-30", new DateTime(2026, 12, 31)));
+    }
+
+    [Fact]
+    public async Task FailedWorkerResponseDoesNotRecordTheCountedDate()
+    {
+        var handler = new ScriptedHandler(r => r.RequestUri!.Host.Contains("workers.dev")
+            ? Text(HttpStatusCode.BadGateway, "")
+            : Text(HttpStatusCode.OK, "1.1.2\n"));
+        using var client = new UpdateClient("1.1.1", handler);
+        var mem = new MemoryCountState();
+        var result = await client.CheckAsync("1.1.1", mem.State);
+        Assert.True(result.Succeeded);
+        Assert.Equal("GitHub Releases", result.Source);
+        Assert.Null(mem.Last);
+        Assert.False(IsNotCounted(handler.Requests[0].Uri));
+    }
+
+    [Fact]
+    public void CountedAndNotCountedWorkerUrls()
+    {
+        Assert.Equal(UpdateRules.WorkerVersionUrl, UpdateRules.WorkerCheckUrl(true));
+        Assert.Equal(UpdateRules.WorkerVersionUrl + "?count=0", UpdateRules.WorkerCheckUrl(false));
+        Assert.Contains("&t=", UpdateRules.CacheBust(UpdateRules.WorkerCheckUrl(false), 5));
     }
 }

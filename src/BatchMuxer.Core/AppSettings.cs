@@ -20,6 +20,9 @@ public sealed class AppSettings
     /// <summary>Check for updates when the app starts.</summary>
     public bool CheckForUpdatesAtLaunch { get; set; } = true;
 
+    /// <summary>Local date (yyyy-MM-dd) of the last counted update check. Later checks that local day send count=0.</summary>
+    public string? LastCountedUpdateCheckDate { get; set; }
+
     /// <summary>Warn after loading a folder when episode numbers between E01 and the last episode are missing. Default on.</summary>
     public bool WarnOnMissingEpisodes { get; set; } = true;
 

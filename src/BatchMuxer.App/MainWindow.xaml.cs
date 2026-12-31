@@ -2673,8 +2673,17 @@ public partial class MainWindow : Window
         UpdateCheckResult result;
         try
         {
+            var countState = new UpdateClient.UpdateCountState
+            {
+                GetLastCountedLocalDate = () => _settings.LastCountedUpdateCheckDate,
+                RecordCountedLocalDate = date =>
+                {
+                    _settings.LastCountedUpdateCheckDate = date;
+                    SettingsStore.Save(_settings);
+                },
+            };
             using var client = new UpdateClient(UpdateInstaller.CurrentVersionText);
-            result = await client.CheckAsync(UpdateInstaller.CurrentVersionText);
+            result = await client.CheckAsync(UpdateInstaller.CurrentVersionText, countState);
         }
         catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or InvalidOperationException)
         {
