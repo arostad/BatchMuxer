@@ -19,6 +19,10 @@ public sealed class QueuedJobSnapshotTests
     [InlineData(true)]
     public async Task PendingJobs_KeepEnqueueTimeOutput_WhenNamingChangesMidRun(bool loadOtherShow)
     {
+        if (MkvMergeLocator.Resolve(null).Path is null && !PathHasMkvMerge())
+        {
+            return;
+        }
         var root = Path.Combine(Path.GetTempPath(), "BatchMuxerSnapshotTests", "unit-" + Guid.NewGuid().ToString("N"));
         var season = Path.Combine(root, "Season A");
         try
@@ -98,6 +102,11 @@ public sealed class QueuedJobSnapshotTests
                 Directory.Delete(root, true);
             }
         }
+    }
+    private static bool PathHasMkvMerge()
+    {
+        var path = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
+        return path.Split(Path.PathSeparator).Any(dir => !string.IsNullOrWhiteSpace(dir) && File.Exists(Path.Combine(dir.Trim(), "mkvmerge.exe")));
     }
 }
 
