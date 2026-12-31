@@ -46,6 +46,7 @@ App created by [Andy Rostad](https://github.com/arostad).  Released under the [M
 - Successful jobs clear automatically when the app closes. Warnings and errors remain across restarts until you clear them.
 - Select multiple jobs to clear them together. **View Log** shows the selected job's `mkvmerge` command and output.
 - An optional mux history log records finished jobs. Timestamps can use 12-hour or 24-hour time.
+- Right-click a job and choose **Send back to Multiplexer** to put that episode back on the Multiplexer so you can change it and queue it again. The item is unavailable while that episode is still loaded. Queued jobs keep the settings they had when they were queued, even if you clear the inputs or load another season.
 
 ### Appearance and Updates
 

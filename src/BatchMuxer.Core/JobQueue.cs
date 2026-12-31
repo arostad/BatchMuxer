@@ -41,6 +41,9 @@ public sealed class JobQueueEntry
     public string OutputPath { get; set; } = string.Empty;
     public string InputPath { get; set; } = string.Empty;
     public string EpisodeLabel { get; set; } = string.Empty;
+
+    /// <summary>Enqueue-time snapshot used by "Send back to Multiplexer". Null for jobs saved by older versions.</summary>
+    public QueuedJobSnapshot? Snapshot { get; set; }
     public int WarningCount { get; set; }
     public int ErrorCount { get; set; }
     public string? IssueMessage { get; set; }
@@ -297,6 +300,7 @@ public static class JobQueueLogic
         OutputPath = e.OutputPath ?? string.Empty,
         InputPath = e.InputPath ?? string.Empty,
         EpisodeLabel = e.EpisodeLabel ?? string.Empty,
+        Snapshot = e.Snapshot,
         WarningCount = Math.Max(0, e.WarningCount > 0 ? e.WarningCount : e.Status == JobStatus.CompletedWithWarnings ? 1 : 0),
         ErrorCount = Math.Max(0, e.ErrorCount > 0 ? e.ErrorCount : e.Status == JobStatus.Failed ? 1 : 0),
         IssueMessage = e.IssueMessage,

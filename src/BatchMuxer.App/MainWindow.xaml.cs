@@ -231,6 +231,7 @@ public partial class MainWindow : Window
             }
         };
         LoadStartupFolderIfRequested();
+        StartTestHookIfRequested();
 
         RootGrid.ActualThemeChanged += (_, _) =>
         {
@@ -2251,6 +2252,20 @@ public partial class MainWindow : Window
                 OutputPath = plannedOutput,
                 InputPath = item.Source.InputPath,
                 EpisodeLabel = item.EpisodeLabel,
+                Snapshot = new QueuedJobSnapshot
+                {
+                    DroppedRoot = scan.DroppedRoot,
+                    Source = item.Source,
+                    OutputPath = plannedOutput,
+                    ShowName = Rules.Naming.ShowName,
+                    Year = Rules.Naming.Year,
+                    QualityTag = TagBox.Text.Trim(),
+                    OutputRootOverride = Rules.Naming.OutputRootOverride,
+                    Rules = Rules.Clone(),
+                    TrackOverrides = item.TrackOverrides is { } to ? new Dictionary<int, bool>(to) : null,
+                    KeepChaptersOverride = item.KeepChaptersOverride,
+                    TrackNameOverrides = item.TrackNameOverrides is { } tno ? new Dictionary<int, string>(tno) : null,
+                },
             };
             var row = new JobQueueRowItem(entry);
             batchRows.Add(row);
@@ -2763,6 +2778,7 @@ public partial class MainWindow : Window
                 }
             }
         };
+        _lastShownFlyout = flyout;
         flyout.ShowAt(target, position);
     }
 
@@ -2812,6 +2828,320 @@ public partial class MainWindow : Window
         }
     }
 
+    /// <summary>Jobs selected in the queue whose snapshot episode is not currently in the Multiplexer input list.</summary>
+    private List<QueuedJobSnapshot> SendBackCandidates(IEnumerable<JobQueueRowItem> targets) =>
+        _scanning
+            ? []
+            : SendBackToMultiplexer.Qualifying(targets.Select(t => t.Entry), _episodes.Select(e => e.Source.InputPath));
+
+    private async Task SendBackToMultiplexerAsync(IEnumerable<JobQueueRowItem> targets)
+    {
+        var qualifying = SendBackCandidates(targets);
+        var placement = SendBackToMultiplexer.Placement(qualifying, _scan?.DroppedRoot, _episodes.Count);
+        if (placement == SendBackPlacement.None)
+        {
+            return;
+        }
+
+        var chosen = SendBackToMultiplexer.SameFolder(qualifying);
+        if (placement == SendBackPlacement.Replace)
+        {
+            var dialog = new ContentDialog
+            {
+                Title = "Replace loaded episodes?",
+                Content = $"The Multiplexer is showing \"{_scan?.DroppedRoot}\". Replace it with {chosen.Count} episode{(chosen.Count == 1 ? "" : "s")} from \"{chosen[0].DroppedRoot}\"?",
+                PrimaryButtonText = "Replace",
+                CloseButtonText = "Cancel",
+                DefaultButton = ContentDialogButton.Close,
+                XamlRoot = RootGrid.XamlRoot,
+                RequestedTheme = RootGrid.ActualTheme,
+            };
+            if (await AppAccent.ShowDialogAsync(dialog) != ContentDialogResult.Primary)
+            {
+                return;
+            }
+
+            ClearEpisodes_Click(ClearEpisodesButton, new RoutedEventArgs());
+        }
+
+        await RestoreSnapshotsAsync(chosen);
+        SelectTab(jobQueue: false);
+        var skipped = qualifying.Count - chosen.Count;
+        if (skipped > 0)
+        {
+            var folders = qualifying.Select(s => s.DroppedRoot).Distinct(StringComparer.OrdinalIgnoreCase).Count() - 1;
+            await ShowMessageAsync(
+                "Send back to Multiplexer",
+                $"The selected jobs come from {folders + 1} season folders. Only {chosen.Count} episode{(chosen.Count == 1 ? "" : "s")} from \"{chosen[0].DroppedRoot}\" {(chosen.Count == 1 ? "was" : "were")} restored; {skipped} from the other folder{(folders == 1 ? "" : "s")} {(skipped == 1 ? "was" : "were")} not.");
+        }
+    }
+
+    /// <summary>Adds the snapshot episodes to the input list with their enqueue-time naming, output folder, and per-episode choices.</summary>
+    private async Task RestoreSnapshotsAsync(IReadOnlyList<QueuedJobSnapshot> snapshots)
+    {
+        var first = snapshots[0];
+        var root = first.DroppedRoot;
+        if (!Directory.Exists(root))
+        {
+            await ShowMessageAsync("Send back to Multiplexer", $"The season folder no longer exists: {root}");
+            return;
+        }
+
+        _busy = true;
+        SetScanningState(true, "Restoring episodes...");
+        var restored = new List<EpisodeItem>();
+        try
+        {
+            var scan = ReleaseInfoWriter.Scan(root);
+            _scan ??= scan;
+            FolderText.Text = root;
+            var runner = new MkvMergeRunner(_settings.MkvMergePathOverride);
+            foreach (var snapshot in snapshots)
+            {
+                if (_episodes.Any(e => SendBackToMultiplexer.SamePath(e.Source.InputPath, snapshot.InputPath)))
+                {
+                    continue;
+                }
+
+                var source = scan.Episodes.FirstOrDefault(s => SendBackToMultiplexer.SamePath(s.InputPath, snapshot.InputPath)) ?? snapshot.Source;
+                if (!File.Exists(source.InputPath))
+                {
+                    continue;
+                }
+
+                var item = new EpisodeItem { Source = source };
+                try
+                {
+                    item.Probe = (await runner.ProbeDetailedAsync(source.InputPath, item.Label)).Identification;
+                }
+                catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException or System.Text.Json.JsonException)
+                {
+                    item.Error = ex.Message;
+                }
+
+                if (snapshot.TrackOverrides is { Count: > 0 } tracks)
+                {
+                    _trackOverrides[item] = new Dictionary<int, bool>(tracks);
+                }
+
+                if (snapshot.KeepChaptersOverride is bool keepChapters)
+                {
+                    _chapterOverrides[item] = keepChapters;
+                }
+
+                if (snapshot.TrackNameOverrides is { Count: > 0 } names)
+                {
+                    _trackNameOverrides[item] = new Dictionary<int, string>(names);
+                }
+
+                _episodes.Add(item);
+                restored.Add(item);
+            }
+
+            // Naming and output folder as they were when the jobs were queued.
+            _loading = true;
+            _applyingAutoTag = true;
+            try
+            {
+                ShowBox.Text = first.ShowName;
+                YearBox.Text = first.Year?.ToString(CultureInfo.InvariantCulture) ?? string.Empty;
+                TagBox.Text = first.QualityTag;
+                Rules.Naming.ShowName = first.ShowName;
+                Rules.Naming.Year = first.Year;
+                Rules.Naming.QualityTag = first.QualityTag;
+                Rules.Naming.OutputRootOverride = first.OutputRootOverride;
+                OutputFolderBox.Text = first.OutputRootOverride ?? _settings.DefaultOutputFolder ?? string.Empty;
+            }
+            finally
+            {
+                _applyingAutoTag = false;
+                _loading = false;
+            }
+
+            var order = _episodes.OrderBy(e => e.Source.Season ?? int.MaxValue).ThenBy(e => e.Source.Episode ?? int.MaxValue).ThenBy(e => e.Source.EpisodeEnd ?? 0).ToList();
+            for (var i = 0; i < order.Count; i++)
+            {
+                var from = _episodes.IndexOf(order[i]);
+                if (from != i)
+                {
+                    _episodes.Move(from, i);
+                }
+            }
+            _qualityTagClearedByUser = first.QualityTag.Length == 0;
+            UpdateOutputFolderPlaceholder();
+            ReplanAll();
+        }
+        finally
+        {
+            SetScanningState(false, LoadedEpisodesStatus());
+            _busy = _muxing;
+            UpdateEpisodeInclusionUi();
+        }
+
+        if (restored.Count > 0)
+        {
+            EpisodeList.SelectedItem = restored[0];
+            EpisodeList.ScrollIntoView(restored[0]);
+        }
+
+        StatusBarMessageText.Text = restored.Count == 0
+            ? "No episodes could be restored; their input files were not found."
+            : $"Sent {restored.Count} episode{(restored.Count == 1 ? "" : "s")} back to the Multiplexer";
+    }
+
+private MenuFlyout? _testQueueFlyout;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _testHookTimer;
+
+    /// <summary>
+    /// Test-only automation hook, inert unless BATCHMUXER_TEST_HOOK names a command file. Each new line written to that
+    /// file is one command: "queue-select N[,N...]" (queue row indexes), "queue-menu" (open the Job Queue context menu
+    /// for the selection), "queue-menu-state" (append each menu item and whether it is enabled to &lt;file&gt;.result),
+    /// "queue-menu-invoke TEXT" (invoke an enabled menu item), or "queue-menu-close".
+    /// </summary>
+    private void StartTestHookIfRequested()
+    {
+        var path = Environment.GetEnvironmentVariable("BATCHMUXER_TEST_HOOK");
+        path ??= Environment.GetCommandLineArgs().Skip(1).FirstOrDefault(a => a.StartsWith("--test-hook=", StringComparison.OrdinalIgnoreCase))?["--test-hook=".Length..].Trim('"');
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        var processed = 0;
+        _testHookTimer = DispatcherQueue.CreateTimer();
+        var timer = _testHookTimer;
+        timer.Interval = TimeSpan.FromMilliseconds(300);
+        timer.Tick += (_, _) =>
+        {
+            string[] lines;
+            try
+            {
+                if (!File.Exists(path))
+                {
+                    return;
+                }
+
+                lines = File.ReadAllLines(path);
+            }
+            catch (IOException)
+            {
+                return;
+            }
+
+            for (; processed < lines.Length; processed++)
+            {
+                var result = RunTestHookCommand(lines[processed].Trim());
+                try
+                {
+                    File.AppendAllText(path + ".result", lines[processed].Trim() + " => " + result + Environment.NewLine);
+                }
+                catch (IOException)
+                {
+                }
+            }
+        };
+        timer.Start();
+    }
+
+    private string RunTestHookCommand(string command)
+    {
+        try
+        {
+            if (command.StartsWith("queue-select ", StringComparison.Ordinal))
+            {
+                JobQueueList.SelectedItems.Clear();
+                foreach (var part in command["queue-select ".Length..].Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+                {
+                    if (int.TryParse(part, out var index) && index >= 0 && index < _jobQueue.Count)
+                    {
+                        JobQueueList.SelectedItems.Add(_jobQueue[index]);
+                    }
+                }
+
+                return "selected " + JobQueueList.SelectedItems.Count;
+            }
+
+            if (command == "queue-menu")
+            {
+                SelectTab(jobQueue: true);
+                JobQueueList.UpdateLayout();
+                if (JobQueueList.SelectedItems.Count == 0 || JobQueueList.SelectedItems[0] is not JobQueueRowItem row
+                    || JobQueueList.ContainerFromItem(row) is not ListViewItem container)
+                {
+                    return "no selected queue row";
+                }
+
+                SelectTab(jobQueue: true);
+                ShowJobQueueMenu(container, row, new Windows.Foundation.Point(40, 10));
+                _testQueueFlyout = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetOpenPopupsForXamlRoot(RootGrid.XamlRoot)
+                    .Select(p => p.Child)
+                    .OfType<MenuFlyoutPresenter>()
+                    .Select(p => p.Tag as MenuFlyout)
+                    .FirstOrDefault(f => f is not null) ?? _lastShownFlyout;
+                return "menu opened";
+            }
+
+            if (command == "queue-menu-state")
+            {
+                return _testQueueFlyout is null
+                    ? "no menu"
+                    : string.Join("; ", _testQueueFlyout.Items.OfType<MenuFlyoutItem>().Select(i => $"{i.Text}={(i.IsEnabled ? "enabled" : "grayed")}"));
+            }
+
+            if (command.StartsWith("queue-menu-invoke ", StringComparison.Ordinal))
+            {
+                var text = command["queue-menu-invoke ".Length..];
+                var item = _testQueueFlyout?.Items.OfType<MenuFlyoutItem>().FirstOrDefault(i => i.Text == text);
+                if (item is null)
+                {
+                    return "no such item";
+                }
+
+                if (!item.IsEnabled)
+                {
+                    return "item grayed";
+                }
+
+                _testQueueFlyout!.Hide();
+                item.GetType();
+                AutomationInvokeMenuItem(item);
+                return "invoked";
+            }
+
+            if (command.StartsWith("load-folder ", StringComparison.Ordinal))
+            {
+                var folder = command["load-folder ".Length..].Trim().Trim('"');
+                if (!Directory.Exists(folder))
+                {
+                    return "folder not found";
+                }
+
+                _ = LoadSeasonAsync(folder);
+                return "loading " + folder;
+            }
+            if (command == "queue-menu-close")
+            {
+                _testQueueFlyout?.Hide();
+                return "closed";
+            }
+
+            return "unknown command";
+        }
+        catch (Exception ex)
+        {
+            return "error: " + ex.Message;
+        }
+    }
+
+    private MenuFlyout? _lastShownFlyout;
+
+    private static void AutomationInvokeMenuItem(MenuFlyoutItem item)
+    {
+        // Raise the same Click event a user click raises.
+        var peer = new Microsoft.UI.Xaml.Automation.Peers.MenuFlyoutItemAutomationPeer(item);
+        ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer).Invoke();
+    }
+
     private void JobQueueList_RightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         if (ContainerFromSource<ListViewItem>(e.OriginalSource, JobQueueList) is not { } container
@@ -2853,6 +3183,11 @@ public partial class MainWindow : Window
             }
         };
         flyout.Items.Add(copyPath);
+
+        var sendBackTargets = SendBackCandidates(targets);
+        var sendBack = new MenuFlyoutItem { Text = "Send back to Multiplexer", IsEnabled = sendBackTargets.Count > 0 };
+        sendBack.Click += async (_, _) => await SendBackToMultiplexerAsync(targets);
+        flyout.Items.Add(sendBack);
 
         flyout.Items.Add(new MenuFlyoutSeparator());
 

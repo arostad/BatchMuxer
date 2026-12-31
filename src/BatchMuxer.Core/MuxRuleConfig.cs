@@ -186,6 +186,41 @@ public sealed class MuxRuleConfig
         SetSdhHearingImpairedFlag = d.SetSdhHearingImpairedFlag;
     }
 
+    /// <summary>
+    /// Independent copy of every rule and naming value, so a queued batch keeps the settings it was started with
+    /// even if the main screen is cleared or settings are edited while jobs are still pending.
+    /// </summary>
+    public MuxRuleConfig Clone() => new()
+    {
+        VideoDefaultLanguage = VideoDefaultLanguage,
+        DropNonEnglishSubtitles = DropNonEnglishSubtitles,
+        PreferredLanguages = PreferredLanguages,
+        DropCommentaryTracks = DropCommentaryTracks,
+        DropAllAttachments = DropAllAttachments,
+        PreferSrtOverPgs = PreferSrtOverPgs,
+        ForcedSubtitleRegex = ForcedSubtitleRegex,
+        SdhSubtitleRegex = SdhSubtitleRegex,
+        CommentaryNameRegex = CommentaryNameRegex,
+        CustomRules = CustomRules.Select(c => new CustomTrackRule(c.NamePattern, c.IsRegex) { Enabled = c.Enabled }).ToList(),
+        OriginalLanguageMode = OriginalLanguageMode,
+        ManualOriginalLanguage = ManualOriginalLanguage,
+        IncludeChapters = IncludeChapters,
+        StripGlobalTags = StripGlobalTags,
+        ClearContainerTitle = ClearContainerTitle,
+        ForcedSubtitleName = ForcedSubtitleName,
+        StandardSubtitleName = StandardSubtitleName,
+        SdhSubtitleName = SdhSubtitleName,
+        SetSdhHearingImpairedFlag = SetSdhHearingImpairedFlag,
+        Naming = new OutputNamingConfig
+        {
+            ShowName = Naming.ShowName,
+            Year = Naming.Year,
+            QualityTag = Naming.QualityTag,
+            OutputRootOverride = Naming.OutputRootOverride,
+        },
+        MkvMergePath = MkvMergePath,
+        Theme = Theme,
+    };
     public OutputNamingConfig Naming { get; set; } = new();
 
     /// <summary>Optional explicit mkvmerge.exe path.</summary>

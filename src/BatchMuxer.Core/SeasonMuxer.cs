@@ -76,6 +76,9 @@ public sealed class SeasonMuxer
         ArgumentNullException.ThrowIfNull(rules);
         ArgumentNullException.ThrowIfNull(items);
 
+        // Freeze the rules and naming for this batch: the caller's config is the live main-screen state.
+        rules = rules.Clone();
+
         var total = items.Count;
         var concurrency = AppSettings.ClampConcurrentJobs(maxConcurrentJobs);
         var done = 0;
