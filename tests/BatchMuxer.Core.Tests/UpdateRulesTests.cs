@@ -241,9 +241,10 @@ public class UpdateRulesTests
         var text = UpdateRules.PrivacyDisclaimer;
         Assert.Equal(
             "Each update check sends one anonymous request to the BatchMuxer update server. "
-            + "It counts only the country and region the request came from, for a rough guesstimate of the app\u2019s popularity (or lack thereof) for my own curiosity. "
-            + "Your IP address is never stored; to avoid counting repeat checks, the server keeps a one-way scrambled code for up to one day, then deletes it. "
-            + "No identifiers, cookies, or telemetry are used.",
+            + "The server counts only the country and region the request came from, which gives me a rough idea of the app\u2019s popularity (or lack thereof). "
+            + "Your IP address is never stored. "
+            + "To avoid counting repeat checks, the server keeps a one-way scrambled code for up to one day, then deletes it. "
+            + "No cookies, telemetry, or lasting identifiers are used.",
             text);
         Assert.Contains("country and region", text, StringComparison.OrdinalIgnoreCase);
         Assert.DoesNotContain("state/province", text, StringComparison.OrdinalIgnoreCase);

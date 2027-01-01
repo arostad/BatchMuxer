@@ -11,7 +11,7 @@ namespace BatchMuxer.App;
 /// maximized on the lower-scale monitor. For a standard title bar the fix is only to hide the DWM
 /// border while maximized (do not touch WM_NCCALCSIZE, or the caption disappears).
 /// </summary>
-internal sealed class WindowChrome
+internal sealed partial class WindowChrome
 {
     private const int DwmwaUseImmersiveDarkMode = 20;
     private const int DwmwaBorderColor = 34;
@@ -57,13 +57,15 @@ internal sealed class WindowChrome
     {
         if (_darkTitleBar == dark)
         {
+            PaintCustomTitle(dark);
             return;
         }
 
         _darkTitleBar = dark;
         var useDark = dark ? 1 : 0;
         _ = DwmSetWindowAttribute(_hwnd, DwmwaUseImmersiveDarkMode, ref useDark, sizeof(int));
-        uint caption = dark ? 0x00202020u : 0x00F3F3F3u;
+        var barColor = AppAccent.TitleBarColor(dark);
+        uint caption = (uint)(barColor.R | (barColor.G << 8) | (barColor.B << 16));
         uint text = dark ? 0x00FFFFFFu : 0x00000000u;
         _ = DwmSetWindowAttribute(_hwnd, DwmwaCaptionColor, ref caption, sizeof(uint));
         _ = DwmSetWindowAttribute(_hwnd, DwmwaTextColor, ref text, sizeof(uint));
@@ -75,18 +77,20 @@ internal sealed class WindowChrome
             if (AppWindowTitleBar.IsCustomizationSupported())
             {
                 var bar = _appWindow.TitleBar;
-                Windows.UI.Color background = dark ? Windows.UI.Color.FromArgb(255, 32, 32, 32) : Windows.UI.Color.FromArgb(255, 243, 243, 243);
+                Windows.UI.Color background = barColor;
                 Windows.UI.Color foreground = dark ? Colors.White : Colors.Black;
-                Windows.UI.Color inactiveForeground = dark ? Windows.UI.Color.FromArgb(255, 160, 160, 160) : Windows.UI.Color.FromArgb(255, 96, 96, 96);
-                Windows.UI.Color hover = dark ? Windows.UI.Color.FromArgb(255, 56, 56, 56) : Windows.UI.Color.FromArgb(255, 224, 224, 224);
+                var hoverChannel = (byte)Math.Max(0, barColor.R - 16);
+                Windows.UI.Color hover = dark
+                    ? Windows.UI.Color.FromArgb(255, 56, 56, 56)
+                    : Windows.UI.Color.FromArgb(255, hoverChannel, hoverChannel, hoverChannel);
                 bar.BackgroundColor = background;
                 bar.ForegroundColor = foreground;
                 bar.InactiveBackgroundColor = background;
-                bar.InactiveForegroundColor = inactiveForeground;
+                bar.InactiveForegroundColor = foreground;
                 bar.ButtonBackgroundColor = background;
                 bar.ButtonForegroundColor = foreground;
                 bar.ButtonInactiveBackgroundColor = background;
-                bar.ButtonInactiveForegroundColor = inactiveForeground;
+                bar.ButtonInactiveForegroundColor = foreground;
                 bar.ButtonHoverBackgroundColor = hover;
                 bar.ButtonHoverForegroundColor = foreground;
                 bar.ButtonPressedBackgroundColor = hover;
@@ -97,6 +101,8 @@ internal sealed class WindowChrome
         {
             // Caption colors are optional; the DWM attribute above already set the dark/light title bar.
         }
+
+        PaintCustomTitle(dark);
 
         // Repaint the non-client area so the change shows immediately.
         _ = RedrawWindow(_hwnd, IntPtr.Zero, IntPtr.Zero, RdwInvalidate | RdwFrame);
@@ -114,7 +120,8 @@ internal sealed class WindowChrome
         var color = maximized ? DwmwaColorNone : DwmwaColorDefault;
         if (!maximized)
         {
-            color = _darkTitleBar == true ? 0x00383838u : 0x00D6D6D6u;
+            var border = AppAccent.BorderColor(_darkTitleBar == true);
+            color = (uint)(border.R | (border.G << 8) | (border.B << 16));
         }
         _ = DwmSetWindowAttribute(_hwnd, DwmwaBorderColor, ref color, sizeof(uint));
     }

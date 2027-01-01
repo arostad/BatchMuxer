@@ -1,5 +1,6 @@
 <Application
     x:Class="BatchMuxer.App.App"
+    xmlns:local="using:BatchMuxer.App"
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <Application.Resources>
@@ -10,37 +11,39 @@
             <ResourceDictionary.ThemeDictionaries>
                 <ResourceDictionary x:Key="Light">
                     <SolidColorBrush x:Key="BeforeHeaderBackgroundBrush" Color="#FFEFB100" />
-                    <SolidColorBrush x:Key="BeforeAccentBrush" Color="#FF906C00" />
+                    <SolidColorBrush x:Key="BeforeAccentBrush" Color="#FFEFB100" />
                     <SolidColorBrush x:Key="AfterHeaderBackgroundBrush" Color="#FFC30425" />
-                    <SolidColorBrush x:Key="AfterAccentBrush" Color="#FFD60700" />
+                    <SolidColorBrush x:Key="AfterAccentBrush" Color="#FFC30425" />
                     <SolidColorBrush x:Key="BeforeHeaderForegroundBrush" Color="#FF000000" />
                     <SolidColorBrush x:Key="AfterHeaderForegroundBrush" Color="#FFFFFFFF" />
                     <SolidColorBrush x:Key="IssueErrorBackgroundBrush" Color="#FFFFE6E9" />
                     <SolidColorBrush x:Key="IssueErrorBorderBrush" Color="#FFD60700" />
                     <SolidColorBrush x:Key="IssueWarningBackgroundBrush" Color="#FFFFF4C9" />
                     <SolidColorBrush x:Key="IssueWarningBorderBrush" Color="#FFA75900" />
-                    <SolidColorBrush x:Key="StatusBarBackgroundBrush" Color="#FFF3F3F3" />
-                    <SolidColorBrush x:Key="StatusBarBorderBrush" Color="#FFD6D6D6" />
-                    <SolidColorBrush x:Key="QueueHeaderBackgroundBrush" Color="#FFECECEC" />
+                    <SolidColorBrush x:Key="StatusBarBackgroundBrush" Color="#FFE3E3E3" />
+                    <SolidColorBrush x:Key="WindowContentBackgroundBrush" Color="#FFEEEEEE" />
+                    <SolidColorBrush x:Key="LightPalettePaneBrush" Color="#FFF7F7F7" />
+                    <SolidColorBrush x:Key="StatusBarBorderBrush" Color="#FFCDCDCD" />
+                    <SolidColorBrush x:Key="QueueHeaderBackgroundBrush" Color="#FFEEEEEE" />
                     <SolidColorBrush x:Key="StatusProgressTrackBrush" Color="#FF6C7682" />
                     <SolidColorBrush x:Key="StatusProgressFillBrush" Color="#FFEFB100" />
                     <SolidColorBrush x:Key="WarningBlinkOnBrush" Color="#FFFFB400" />
                     <SolidColorBrush x:Key="WarningBlinkOffBrush" Color="#FF8D7942" />
                     <SolidColorBrush x:Key="ErrorBlinkOnBrush" Color="#FFE4182F" />
                     <SolidColorBrush x:Key="ErrorBlinkOffBrush" Color="#FF94575B" />
-                    <SolidColorBrush x:Key="IdleStatusIconBrush" Color="#FF6E6E6E" />
+                    <SolidColorBrush x:Key="IdleStatusIconBrush" Color="#FF505050" />
     <SolidColorBrush x:Key="QueueStatusPrimaryBrush" Color="#E4000000" />
-    <SolidColorBrush x:Key="QueueStatusOkBrush" Color="#FF007D00" />
-    <SolidColorBrush x:Key="QueueStatusWarningBrush" Color="#FF906C00" />
-    <SolidColorBrush x:Key="QueueStatusErrorBrush" Color="#FFD60700" />
-    <SolidColorBrush x:Key="QueueStatusMutedBrush" Color="#FF6E6E6E" />
+    <SolidColorBrush x:Key="QueueStatusOkBrush" Color="#FF005F00" />
+    <SolidColorBrush x:Key="QueueStatusWarningBrush" Color="#FF704F00" />
+    <SolidColorBrush x:Key="QueueStatusErrorBrush" Color="#FFA8001C" />
+    <SolidColorBrush x:Key="QueueStatusMutedBrush" Color="#FF505050" />
                     <SolidColorBrush x:Key="TabActiveIndicatorBrush" Color="#FFEFB100" />
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="BeforeHeaderBackgroundBrush" Color="#FFEFB100" />
-                    <SolidColorBrush x:Key="BeforeAccentBrush" Color="#FFFAC600" />
+                    <SolidColorBrush x:Key="BeforeAccentBrush" Color="#FFEFB100" />
                     <SolidColorBrush x:Key="AfterHeaderBackgroundBrush" Color="#FFC30425" />
-                    <SolidColorBrush x:Key="AfterAccentBrush" Color="#FFFF93A2" />
+                    <SolidColorBrush x:Key="AfterAccentBrush" Color="#FFC30425" />
                     <SolidColorBrush x:Key="BeforeHeaderForegroundBrush" Color="#FF000000" />
                     <SolidColorBrush x:Key="AfterHeaderForegroundBrush" Color="#FFFFFFFF" />
                     <SolidColorBrush x:Key="IssueErrorBackgroundBrush" Color="#FF492525" />
@@ -48,6 +51,8 @@
                     <SolidColorBrush x:Key="IssueWarningBackgroundBrush" Color="#FF463414" />
                     <SolidColorBrush x:Key="IssueWarningBorderBrush" Color="#FFFFE000" />
                     <SolidColorBrush x:Key="StatusBarBackgroundBrush" Color="#FF1E1E1E" />
+                    <SolidColorBrush x:Key="WindowContentBackgroundBrush" Color="#FF2B2B2B" />
+                    <SolidColorBrush x:Key="LightPalettePaneBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="StatusBarBorderBrush" Color="#FF383838" />
                     <SolidColorBrush x:Key="QueueHeaderBackgroundBrush" Color="#FF282828" />
                     <SolidColorBrush x:Key="StatusProgressTrackBrush" Color="#FF393D41" />
@@ -76,6 +81,8 @@
                     <SolidColorBrush x:Key="IssueWarningBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="IssueWarningBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                     <SolidColorBrush x:Key="StatusBarBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="WindowContentBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    <SolidColorBrush x:Key="LightPalettePaneBrush" Color="Transparent" />
                     <SolidColorBrush x:Key="StatusBarBorderBrush" Color="{ThemeResource SystemColorWindowTextColor}" />
                     <SolidColorBrush x:Key="QueueHeaderBackgroundBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     <SolidColorBrush x:Key="StatusProgressTrackBrush" Color="{ThemeResource SystemColorWindowColor}" />
@@ -93,6 +100,83 @@
                     <SolidColorBrush x:Key="TabActiveIndicatorBrush" Color="{ThemeResource SystemColorHighlightColor}" />
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
+<Style x:Key="SharedHyperlinkButtonStyle" TargetType="HyperlinkButton" BasedOn="{StaticResource DefaultHyperlinkButtonStyle}">
+        <Setter Property="Foreground" Value="{ThemeResource HyperlinkButtonForeground}" />
+        <Setter Property="Template">
+            <Setter.Value>
+<ControlTemplate TargetType="HyperlinkButton">
+<local:HyperlinkUnderlineHost>
+                    <ContentPresenter x:Name="ContentPresenter" Background="{TemplateBinding Background}" BackgroundSizing="{TemplateBinding BackgroundSizing}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" Content="{TemplateBinding Content}" ContentTransitions="{TemplateBinding ContentTransitions}" ContentTemplate="{TemplateBinding ContentTemplate}" Padding="{TemplateBinding Padding}" CornerRadius="{TemplateBinding CornerRadius}" HorizontalContentAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalContentAlignment="{TemplateBinding VerticalContentAlignment}" AutomationProperties.AccessibilityView="Raw">
+                        <ContentPresenter.BackgroundTransition>
+                            <BrushTransition Duration="0:0:0.083" />
+                        </ContentPresenter.BackgroundTransition>
+
+                        <VisualStateManager.VisualStateGroups>
+                            <VisualStateGroup x:Name="CommonStates">
+                                <VisualState x:Name="Normal" />
+
+                                <VisualState x:Name="PointerOver">
+
+                                    <Storyboard>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource HyperlinkButtonForegroundPointerOver}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Background">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource HyperlinkButtonBackgroundPointerOver}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="BorderBrush">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource HyperlinkButtonBorderBrushPointerOver}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                    </Storyboard>
+                                </VisualState>
+
+                                <VisualState x:Name="Pressed">
+
+                                    <Storyboard>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource HyperlinkButtonForegroundPressed}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Background">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource HyperlinkButtonBackgroundPressed}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="BorderBrush">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource HyperlinkButtonBorderBrushPressed}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                    </Storyboard>
+                                </VisualState>
+
+                                <VisualState x:Name="Disabled">
+
+                                    <Storyboard>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Foreground">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource HyperlinkButtonForegroundDisabled}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="Background">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource HyperlinkButtonBackgroundDisabled}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                        <ObjectAnimationUsingKeyFrames Storyboard.TargetName="ContentPresenter" Storyboard.TargetProperty="BorderBrush">
+                                            <DiscreteObjectKeyFrame KeyTime="0" Value="{ThemeResource HyperlinkButtonBorderBrushDisabled}" />
+                                        </ObjectAnimationUsingKeyFrames>
+                                    </Storyboard>
+                                </VisualState>
+
+                            </VisualStateGroup>
+
+                        </VisualStateManager.VisualStateGroups>
+                    </ContentPresenter>
+
+                </local:HyperlinkUnderlineHost>
+</ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
+    <Style TargetType="HyperlinkButton" BasedOn="{StaticResource SharedHyperlinkButtonStyle}" />
+
+    <Style TargetType="ContentDialog" BasedOn="{StaticResource DefaultContentDialogStyle}">
+        <Setter Property="Background" Value="{ThemeResource WindowContentBackgroundBrush}" />
+        <Setter Property="BorderBrush" Value="{ThemeResource StatusBarBorderBrush}" />
+    </Style>
+
 <Style TargetType="CheckBox">
         <Setter Property="Background" Value="{ThemeResource CheckBoxBackgroundUnchecked}" />
         <Setter Property="Foreground" Value="{ThemeResource CheckBoxForegroundUnchecked}" />

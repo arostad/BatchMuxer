@@ -191,6 +191,8 @@ public partial class MainWindow : Window
         AppAccent.Attach(RootGrid);
         AppAccent.ApplyToMuxButton(MuxButton);
         Title = "BatchMuxer";
+        _chrome = WindowChrome.Attach(this);
+        _chrome.InstallTitleBar(this, RootGrid);
 
         EpisodeList.ItemsSource = _episodes;
         CustomRulesList.ItemsSource = _customRules;
@@ -257,7 +259,7 @@ public partial class MainWindow : Window
     private void OnFirstActivated(object sender, WindowActivatedEventArgs args)
     {
         Activated -= OnFirstActivated;
-        _chrome = WindowChrome.Attach(this);
+        _chrome ??= WindowChrome.Attach(this);
         _appWindow = _chrome.Window;
         _appWindow.Closing += OnAppWindowClosing;
         SetWindowIcon();
@@ -412,16 +414,14 @@ public partial class MainWindow : Window
             var previousTheme = Rules.Theme;
             var previousDefaultOutput = _settings.DefaultOutputFolder;
             var dialog = new SettingsDialog(
-                RootGrid.XamlRoot,
-                WindowNative.GetWindowHandle(this),
+                this,
                 _settings,
                 tab,
                 theme =>
                 {
                     ApplyTheme(theme);
                     SyncTitleBar();
-                },
-                () => RootGrid.ActualTheme);
+                });
             var saved = await dialog.ShowAsync();
             if (!saved)
             {
@@ -507,6 +507,7 @@ public partial class MainWindow : Window
             ThemePreference.Dark => ElementTheme.Dark,
             _ => ElementTheme.Default,
         };
+        AppAccent.ApplyLiveTheme(RootGrid.RequestedTheme);
     }
 
     private async void PickFolder_Click(object sender, RoutedEventArgs e)
@@ -1357,7 +1358,7 @@ public partial class MainWindow : Window
 
         return theme == ElementTheme.Dark
             ? new SolidColorBrush(Windows.UI.Color.FromArgb(0x14, 0xFF, 0xFF, 0xFF))
-            : new SolidColorBrush(Windows.UI.Color.FromArgb(0x0E, 0x00, 0x00, 0x00));
+            : new SolidColorBrush(Windows.UI.Color.FromArgb(0x10, 0x00, 0x00, 0x00));
     }
 
     /// <summary>Re-tints the Before/After bands for the current theme; bindings read RowBackground when the rows are realized.</summary>
@@ -2955,7 +2956,8 @@ private MenuFlyout? _testQueueFlyout;
     /// Test-only automation hook, inert unless BATCHMUXER_TEST_HOOK names a command file. Each new line written to that
     /// file is one command: "queue-select N[,N...]" (queue row indexes), "queue-menu" (open the Job Queue context menu
     /// for the selection), "queue-menu-state" (append each menu item and whether it is enabled to &lt;file&gt;.result),
-    /// "queue-menu-invoke TEXT" (invoke an enabled menu item), or "queue-menu-close".
+    /// "queue-menu-invoke TEXT" (invoke an enabled menu item), "queue-menu-close", "theme light|dark", "open-about",
+    /// "open-settings", "warnings-ok", "warnings-state", "warnings-select N", "load-folder PATH", or "apply-update".
     /// </summary>
     private void StartTestHookIfRequested()
     {
@@ -3724,18 +3726,6 @@ private MenuFlyout? _testQueueFlyout;
         }
 
         ImdbPickButton.Visibility = Visibility.Visible;
-    }
-
-    private Microsoft.UI.Xaml.Documents.Hyperlink Link(string text, string url)
-    {
-        var link = new Microsoft.UI.Xaml.Documents.Hyperlink
-        {
-            NavigateUri = new Uri(url),
-            Foreground = AppAccent.LinkBrush(RootGrid.ActualTheme != ElementTheme.Light),
-            TextDecorations = Windows.UI.Text.TextDecorations.Underline,
-        };
-        link.Inlines.Add(new Microsoft.UI.Xaml.Documents.Run { Text = text });
-        return link;
     }
 
     private async Task ShowMessageAsync(string title, string message)

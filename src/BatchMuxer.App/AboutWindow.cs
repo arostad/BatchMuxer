@@ -18,9 +18,7 @@ namespace BatchMuxer.App;
 /// <summary>About BatchMuxer window (Standards.md v0.1.63), laid out like the fleet About window.</summary>
 public sealed class AboutWindow : Window
 {
-    public const string Tagline = "Inspect, prune, rename, and remux MKV tracks across television season folders.";
-
-    private const string Description = "BatchMuxer drops unwanted languages, commentary, and attachments, then names and flags your subtitle tracks consistently. It reads show and episode numbers from messy release names and turns them into clean, standardized file and folder names, ready for your media server of choice, all in one pass. Every change is lossless, powered by MKVToolNix.";
+    private const string Description = "BatchMuxer cleans up whole television seasons of MKV files in one pass. It drops the languages, commentary, and attachments you don\u2019t want, names, flags, and orders subtitle tracks consistently, and renames every episode from its messy release name into a clean, standardized format ready for import into the media server of your choice. Every change is lossless, and your original files are never touched.";
 
     public const string PrivacyText = UpdateRules.PrivacyDisclaimer;
 
@@ -33,6 +31,7 @@ public sealed class AboutWindow : Window
     private readonly AppSettings _settings;
     private readonly Grid _root = new();
     private readonly List<Hyperlink> _links = [];
+    private readonly TextBlock _privacy;
     private readonly CheckBox _launchCheck = new()
     {
         Content = "Check for updates at launch (recommended)",
@@ -76,7 +75,7 @@ public sealed class AboutWindow : Window
         var headerText = new StackPanel { Spacing = 2, VerticalAlignment = VerticalAlignment.Center };
         headerText.Children.Add(new TextBlock { Text = "BatchMuxer", FontSize = 24, FontWeight = FontWeights.SemiBold });
         headerText.Children.Add(new TextBlock { Text = "Version " + version, FontSize = 15, FontWeight = FontWeights.SemiBold });
-        headerText.Children.Add(projectLink);
+        headerText.Children.Add(HyperlinkUnderlineHost.Wrap(projectLink));
 
         var header = new Grid { ColumnSpacing = 18 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
@@ -98,15 +97,12 @@ public sealed class AboutWindow : Window
 
         // 2. Description.
         var description = new StackPanel { Spacing = 18, Opacity = 0.9 };
-        foreach (var paragraph in new[] { Tagline, Description })
+        description.Children.Add(new TextBlock
         {
-            description.Children.Add(new TextBlock
-            {
-                Text = paragraph,
-                FontSize = 14,
-                TextWrapping = TextWrapping.Wrap,
-            });
-        }
+            Text = Description,
+            FontSize = 14,
+            TextWrapping = TextWrapping.Wrap,
+        });
 
         // 3. Credits & license (no trailing period).
         var credit = new TextBlock { FontSize = 14 };
@@ -120,15 +116,15 @@ public sealed class AboutWindow : Window
         muxCredit.Inlines.Add(Link("MKVToolNix", "https://mkvtoolnix.download/"));
         muxCredit.Inlines.Add(new Run { Text = " by Moritz Bunkus (GPL v2), installed separately" });
         var credits = new StackPanel { Spacing = 6 };
-        credits.Children.Add(credit);
-        credits.Children.Add(license);
-        credits.Children.Add(muxCredit);
+        credits.Children.Add(HyperlinkUnderlineHost.Wrap(credit));
+        credits.Children.Add(HyperlinkUnderlineHost.Wrap(license));
+        credits.Children.Add(HyperlinkUnderlineHost.Wrap(muxCredit));
 
-        // 4. Launch-check option + 5. Muted privacy disclaimer (approved wording, unchanged).
+        // 4. Launch-check option + 5. Muted privacy disclaimer.
         _launchCheck.IsChecked = settings.CheckForUpdatesAtLaunch;
         _launchCheck.Checked += LaunchCheckChanged;
         _launchCheck.Unchecked += LaunchCheckChanged;
-        var privacy = new TextBlock
+        _privacy = new TextBlock
         {
             Text = PrivacyText,
             TextWrapping = TextWrapping.Wrap,
@@ -137,7 +133,7 @@ public sealed class AboutWindow : Window
         };
         var updates = new StackPanel { Spacing = 12 };
         updates.Children.Add(_launchCheck);
-        updates.Children.Add(privacy);
+        updates.Children.Add(_privacy);
 
         var body = new StackPanel { Spacing = 18, Padding = new Thickness(24, 22, 24, 20) };
         body.Children.Add(header);
@@ -150,7 +146,7 @@ public sealed class AboutWindow : Window
         {
             _closeButton.Style = style;
         }
-
+        AppAccent.ApplyToMuxButton(_closeButton);
         _checkButton.Click += OnCheckClick;
         _closeButton.Click += (_, _) => Close();
 
@@ -204,6 +200,8 @@ public sealed class AboutWindow : Window
         _root.KeyDown += OnKeyDown;
 
         ConfigurePresenter();
+        _chrome.InstallTitleBar(this, _root);
+        _chrome.SetTitleBarDark(theme == ElementTheme.Dark || (theme == ElementTheme.Default && _root.ActualTheme == ElementTheme.Dark));
         SetIcon();
 
         if (known is { Succeeded: true })
@@ -214,6 +212,7 @@ public sealed class AboutWindow : Window
         _autoStartUpdate = autoStartUpdate && _available is not null;
 
         Closed += OnClosed;
+        AppAccent.FollowLiveTheme(_root);
     }
 
     public Task ShowAsync()
@@ -279,18 +278,15 @@ public sealed class AboutWindow : Window
     private void ApplySurfaceBrushes(Border footer)
     {
         var dark = _root.ActualTheme == ElementTheme.Dark;
-        _root.Background = new SolidColorBrush(dark ? ColorHelper.FromArgb(255, 43, 43, 43) : ColorHelper.FromArgb(255, 243, 243, 243));
-        footer.Background = new SolidColorBrush(dark ? ColorHelper.FromArgb(255, 32, 32, 32) : ColorHelper.FromArgb(255, 234, 234, 234));
-        footer.BorderBrush = new SolidColorBrush(dark ? ColorHelper.FromArgb(255, 56, 56, 56) : ColorHelper.FromArgb(255, 214, 214, 214));
+        _root.Background = AppAccent.BodyBrush(dark);
+        footer.Background = AppAccent.FooterBrush(dark);
+        footer.BorderBrush = AppAccent.FooterBorderBrush(dark);
+        _privacy.Opacity = dark ? 0.62 : 0.8;
         var linkBrush = AppAccent.LinkBrush(dark);
         foreach (var link in _links)
         {
             link.Foreground = linkBrush;
         }
-
-        // Match the About footer in arostad/IPbind.
-        footer.Background = new SolidColorBrush(dark ? ColorHelper.FromArgb(255, 32, 32, 32) : ColorHelper.FromArgb(255, 243, 243, 243));
-        footer.BorderBrush = new SolidColorBrush(dark ? ColorHelper.FromArgb(255, 26, 26, 26) : ColorHelper.FromArgb(255, 229, 229, 229));
     }
 
     private double Scale => GetDpiForWindow(_hwnd) / 96.0;

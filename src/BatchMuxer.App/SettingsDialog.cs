@@ -1,9 +1,14 @@
 
+using System.Runtime.InteropServices;
 using BatchMuxer.Core;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Windows.Graphics;
 using Windows.Storage.Pickers;
+using Windows.System;
 using WinRT.Interop;
 
 namespace BatchMuxer.App;
@@ -105,15 +110,29 @@ public sealed class SettingsDraft
     };
 }
 
-/// <summary>Tabbed Settings dialog: General, Rules, Dependencies.</summary>
-public sealed class SettingsDialog
+/// <summary>Tabbed Settings window: General, Rules, Dependencies.</summary>
+public sealed class SettingsDialog : Window
 {
+    private const double ClientWidthDip = 680;
+
     private readonly IntPtr _owner;
+    private readonly IntPtr _hwnd;
+    private readonly AppWindow _appWindow;
+    private readonly WindowChrome _chrome;
     private readonly SettingsDraft _draft;
     private readonly Action<ThemePreference> _applyTheme;
-    private readonly Func<ElementTheme> _currentTheme;
-    private readonly ContentDialog _dialog;
+    private readonly Grid _root = new();
+    private readonly Grid _tabHost;
+    private readonly Border _footer;
+    private readonly Button _saveButton = new() { Content = "Save", MinWidth = DialogButtonStandard.MinButtonWidth };
+    private readonly Button _cancelButton = new() { Content = "Cancel", MinWidth = DialogButtonStandard.MinButtonWidth };
+    private readonly TaskCompletionSource<bool> _closed = new();
     private readonly TabView _tabs = new() { IsAddTabButtonVisible = false, TabWidthMode = TabViewWidthMode.SizeToContent };
+    private bool _saved;
+    private bool _ownerDisabled;
+    private bool _isClosed;
+    private XamlRoot? _xamlRoot;
+    private double _lastScale;
 
     // General
     private readonly ComboBox _theme = new() { Header = "Theme", MinWidth = 160, HorizontalAlignment = HorizontalAlignment.Left };
@@ -163,105 +182,334 @@ public sealed class SettingsDialog
     private static readonly HttpClient DepHttp = new() { Timeout = TimeSpan.FromSeconds(5) };
     private bool _depFound;
 
-    public SettingsDialog(XamlRoot root, IntPtr owner, AppSettings settings, SettingsTab tab, Action<ThemePreference> applyTheme, Func<ElementTheme> currentTheme)
+    public SettingsDialog(Window owner, AppSettings settings, SettingsTab tab, Action<ThemePreference> applyTheme)
     {
-        _owner = owner;
+        _owner = WindowNative.GetWindowHandle(owner);
         _draft = SettingsDraft.From(settings);
         _applyTheme = applyTheme;
-        _currentTheme = currentTheme;
+
+        Title = "Settings";
+        _hwnd = WindowNative.GetWindowHandle(this);
+        _chrome = WindowChrome.Attach(this);
+        _appWindow = _chrome.Window;
 
         _tabs.TabItems.Add(MakeTab("General"));
         _tabs.TabItems.Add(MakeTab("Rules"));
         _tabs.TabItems.Add(MakeTab("Dependencies"));
         _tabs.SelectedIndex = (int)tab;
-        var tabHost = BuildTabHost(BuildGeneral(), BuildRules(), BuildDependencies());
+        _tabHost = BuildTabHost(BuildGeneral(), BuildRules(), BuildDependencies());
 
-        var layout = new Grid();
-        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        layout.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        layout.Children.Add(_tabs);
-        Grid.SetRow(tabHost, 1);
-        layout.Children.Add(tabHost);
+        var body = new Grid { Padding = new Thickness(24, 16, 24, 12) };
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        body.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        body.Children.Add(_tabs);
+        Grid.SetRow(_tabHost, 1);
+        body.Children.Add(_tabHost);
 
-        _dialog = new ContentDialog
+        if (Application.Current.Resources.TryGetValue("AccentButtonStyle", out var accentStyle) && accentStyle is Style style)
         {
-            Title = "Settings",
-            Content = layout,
-            PrimaryButtonText = "Save",
-            CloseButtonText = "Cancel",
-            DefaultButton = ContentDialogButton.Primary,
-            XamlRoot = root,
-            RequestedTheme = currentTheme(),
-        };
-        _dialog.Resources["ContentDialogMaxWidth"] = 760.0;
-        _dialog.Resources["ContentDialogMinWidth"] = 560.0;
-        _dialog.PrimaryButtonClick += OnSaveClick;
-        _dialog.Closed += (_, _) => _depCts.Cancel();
+            _saveButton.Style = style;
+        }
 
-        Border? background = null;
-        FrameworkElement? command = null;
-        Grid? contentArea = null;
-        layout.LayoutUpdated += (_, _) =>
+        AppAccent.ApplyToMuxButton(_saveButton);
+        if (Application.Current.Resources.TryGetValue("DefaultButtonStyle", out var normal) && normal is Style normalStyle)
         {
-            if (!layout.IsLoaded || layout.XamlRoot is not { } dialogRoot)
-            {
-                return;
-            }
+            _cancelButton.Style = normalStyle;
+        }
 
-            if (background is null)
-            {
-                for (var parent = VisualTreeHelper.GetParent(layout); parent is not null; parent = VisualTreeHelper.GetParent(parent))
-                {
-                    if (parent is Grid { Name: "" } area && contentArea is null &&
-                        area.Children.OfType<ContentPresenter>().Any(p => p.Name == "Content"))
-                    {
-                        contentArea = area;
-                    }
-                    else if (parent is Border { Name: "BackgroundElement" } element)
-                    {
-                        background = element;
-                        break;
-                    }
-                }
+        _saveButton.Click += (_, _) => TrySave();
+        _cancelButton.Click += (_, _) => Close();
+        _saveButton.KeyboardAccelerators.Add(new KeyboardAccelerator { Key = VirtualKey.Enter });
 
-                if (background is not null)
-                {
-                    command = FindNamed(background, "CommandSpace");
-                }
-            }
-
-            if (background is null || command is null || contentArea is null)
-            {
-                return;
-            }
-
-            // ContentDialog can clip its content when the window is short. Constrain all tabs equally
-            // so each tab scrolls when needed, while retaining the normal size in larger windows.
-            var top = tabHost.TransformToVisual(background).TransformPoint(new Windows.Foundation.Point()).Y;
-            var areaBottom = contentArea.Padding.Bottom + contentArea.BorderThickness.Bottom + background.BorderThickness.Bottom;
-            const double outerMargins = 16;
-            var available = Math.Min(dialogRoot.Size.Height - outerMargins, background.MaxHeight);
-            var maxHeight = Math.Clamp(Math.Floor(available - top - areaBottom - command.ActualHeight), 0, 520);
-            foreach (FrameworkElement child in tabHost.Children)
-            {
-                if (Math.Abs(child.MaxHeight - maxHeight) >= 1)
-                {
-                    child.MaxHeight = maxHeight;
-                }
-            }
+        var buttons = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            Spacing = 8,
+            HorizontalAlignment = HorizontalAlignment.Right,
         };
+        buttons.Children.Add(_cancelButton);
+        buttons.Children.Add(_saveButton);
+        _footer = new Border
+        {
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(24, 14, 24, 14),
+            Child = buttons,
+        };
+
+        _root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
+        _root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        Grid.SetRow(_footer, 1);
+        _root.Children.Add(body);
+        _root.Children.Add(_footer);
+        _root.RequestedTheme = ToElementTheme(_draft.Rules.Theme);
+        AppAccent.Attach(_root);
+        ApplySurfaceBrushes();
+        Content = _root;
+
+        _root.ActualThemeChanged += (_, _) =>
+        {
+            ApplySurfaceBrushes();
+            _chrome.SetTitleBarDark(_root.ActualTheme == ElementTheme.Dark);
+            ApplyDependencyColors();
+        };
+        _root.Loaded += (_, _) =>
+        {
+            ApplySurfaceBrushes();
+            _chrome.SetTitleBarDark(_root.ActualTheme == ElementTheme.Dark);
+            QueueResize(recenter: true);
+            if (_xamlRoot is null && _root.XamlRoot is { } xamlRoot)
+            {
+                _xamlRoot = xamlRoot;
+                _lastScale = xamlRoot.RasterizationScale;
+                xamlRoot.Changed += OnXamlRootChanged;
+            }
+
+            _saveButton.Focus(FocusState.Pointer);
+        };
+        _root.KeyDown += OnKeyDown;
+
+        ConfigurePresenter();
+        _chrome.InstallTitleBar(this, _root);
+        _chrome.SetTitleBarDark(_root.RequestedTheme == ElementTheme.Dark
+            || (_root.RequestedTheme == ElementTheme.Default && _root.ActualTheme == ElementTheme.Dark));
+        SetIcon();
+        Closed += OnClosed;
 
         LoadDraftIntoControls();
+        AppAccent.FollowLiveTheme(_root);
     }
 
     public SettingsDraft Draft => _draft;
 
-    /// <summary>Shows the dialog. True when the user clicked Save.</summary>
-    public async Task<bool> ShowAsync()
+    /// <summary>Shows the window. True when the user clicked Save.</summary>
+    public Task<bool> ShowAsync()
     {
-        var result = await AppAccent.ShowDialogAsync(_dialog);
-        return result == ContentDialogResult.Primary;
+        ResizeToContent();
+        CenterOverOwner();
+
+        _ = SetWindowLongPtrW(_hwnd, GwlpHwndParent, _owner);
+        if (IsWindowEnabled(_owner))
+        {
+            _ = EnableWindow(_owner, false);
+            _ownerDisabled = true;
+        }
+
+        Activate();
+        _saveButton.Focus(FocusState.Pointer);
+        return _closed.Task;
     }
+
+    private static ElementTheme ToElementTheme(ThemePreference theme) => theme switch
+    {
+        ThemePreference.Light => ElementTheme.Light,
+        ThemePreference.Dark => ElementTheme.Dark,
+        _ => ElementTheme.Default,
+    };
+
+    private void ApplySurfaceBrushes()
+    {
+        var dark = _root.ActualTheme == ElementTheme.Dark;
+        _root.Background = AppAccent.BodyBrush(dark);
+        _footer.Background = AppAccent.FooterBrush(dark);
+        _footer.BorderBrush = AppAccent.FooterBorderBrush(dark);
+    }
+
+    private void ConfigurePresenter()
+    {
+        OverlappedPresenter presenter;
+        try
+        {
+            presenter = OverlappedPresenter.CreateForDialog();
+        }
+        catch (Exception ex) when (ex is NotSupportedException or InvalidOperationException or COMException)
+        {
+            presenter = OverlappedPresenter.Create();
+        }
+
+        presenter.IsMinimizable = false;
+        presenter.IsMaximizable = false;
+        presenter.IsResizable = false;
+        presenter.SetBorderAndTitleBar(true, true);
+        _appWindow.SetPresenter(presenter);
+        _appWindow.IsShownInSwitchers = false;
+    }
+
+    private void SetIcon()
+    {
+        try
+        {
+            var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "BatchMuxer.ico");
+            if (File.Exists(icon))
+            {
+                _appWindow.SetIcon(icon);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or COMException or InvalidOperationException)
+        {
+        }
+    }
+
+    private double Scale => GetDpiForWindow(_hwnd) / 96.0;
+
+    private void OnXamlRootChanged(XamlRoot sender, XamlRootChangedEventArgs args)
+    {
+        if (sender.RasterizationScale != _lastScale)
+        {
+            _lastScale = sender.RasterizationScale;
+            QueueResize(recenter: false);
+        }
+    }
+
+    private void QueueResize(bool recenter)
+    {
+        var initialPosition = _appWindow.Position;
+        _root.DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (_isClosed)
+            {
+                return;
+            }
+
+            CapTabHeight();
+            ResizeToContent();
+            if (recenter && _appWindow.Position.Equals(initialPosition))
+            {
+                CenterOverOwner();
+            }
+        });
+    }
+
+    private void CapTabHeight()
+    {
+        var ownerHeightDip = GetWindowRect(_owner, out var ownerRect)
+            ? (ownerRect.Bottom - ownerRect.Top) / Scale
+            : 720;
+        const double chrome = 32 + 16 + 12 + 48 + 56;
+        var maxHeight = Math.Clamp(Math.Floor(ownerHeightDip - chrome), 200, 520);
+        foreach (FrameworkElement child in _tabHost.Children)
+        {
+            if (Math.Abs(child.MaxHeight - maxHeight) >= 1)
+            {
+                child.MaxHeight = maxHeight;
+            }
+        }
+    }
+
+    private void ResizeToContent()
+    {
+        CapTabHeight();
+        var scale = _root.XamlRoot is { RasterizationScale: > 0 } xamlRoot ? xamlRoot.RasterizationScale : Scale;
+        var available = new Windows.Foundation.Size(ClientWidthDip, double.PositiveInfinity);
+        double height = 0;
+        foreach (var child in _root.Children)
+        {
+            InvalidateTree(child);
+            child.Measure(available);
+            height += child.DesiredSize.Height;
+        }
+
+        var size = new SizeInt32(
+            (int)Math.Round(ClientWidthDip * scale),
+            (int)Math.Ceiling(height * scale));
+        if (_appWindow.ClientSize.Width != size.Width || _appWindow.ClientSize.Height != size.Height)
+        {
+            _appWindow.ResizeClient(size);
+        }
+
+        _root.InvalidateMeasure();
+        if (_root.IsLoaded)
+        {
+            _root.UpdateLayout();
+        }
+    }
+
+    private static void InvalidateTree(UIElement element)
+    {
+        element.InvalidateMeasure();
+        var count = VisualTreeHelper.GetChildrenCount(element);
+        for (var i = 0; i < count; i++)
+        {
+            if (VisualTreeHelper.GetChild(element, i) is UIElement child)
+            {
+                InvalidateTree(child);
+            }
+        }
+    }
+
+    private void CenterOverOwner()
+    {
+        if (!GetWindowRect(_owner, out var ownerRect))
+        {
+            return;
+        }
+
+        var size = _appWindow.Size;
+        var x = ownerRect.Left + ((ownerRect.Right - ownerRect.Left - size.Width) / 2);
+        var y = ownerRect.Top + ((ownerRect.Bottom - ownerRect.Top - size.Height) / 2);
+        _appWindow.Move(new PointInt32(x, y));
+    }
+
+    private void OnKeyDown(object sender, KeyRoutedEventArgs e)
+    {
+        if (e.Key == VirtualKey.Escape)
+        {
+            e.Handled = true;
+            Close();
+        }
+    }
+
+    private void OnClosed(object sender, WindowEventArgs args)
+    {
+        _isClosed = true;
+        _depCts.Cancel();
+        if (_xamlRoot is not null)
+        {
+            _xamlRoot.Changed -= OnXamlRootChanged;
+            _xamlRoot = null;
+        }
+
+        if (_ownerDisabled)
+        {
+            _ownerDisabled = false;
+            _ = EnableWindow(_owner, true);
+        }
+
+        _ = SetForegroundWindow(_owner);
+        _closed.TrySetResult(_saved);
+    }
+
+    private const int GwlpHwndParent = -8;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Rect
+    {
+        public int Left;
+        public int Top;
+        public int Right;
+        public int Bottom;
+    }
+
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SetWindowLongPtrW(IntPtr hWnd, int nIndex, IntPtr dwNewLong);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnableWindow(IntPtr hWnd, bool enable);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool IsWindowEnabled(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetForegroundWindow(IntPtr hWnd);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowRect(IntPtr hWnd, out Rect rect);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetDpiForWindow(IntPtr hwnd);
 
     /// <summary>Header-only tab; the tab bodies live in one shared host so the dialog keeps one size on every tab.</summary>
     private static TabViewItem MakeTab(string header) => new()
@@ -314,25 +562,6 @@ public sealed class SettingsDialog
         }
     }
 
-    private static FrameworkElement? FindNamed(DependencyObject parent, string name)
-    {
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(parent); i++)
-        {
-            var child = VisualTreeHelper.GetChild(parent, i);
-            if (child is FrameworkElement element && element.Name == name)
-            {
-                return element;
-            }
-
-            if (FindNamed(child, name) is { } found)
-            {
-                return found;
-            }
-        }
-
-        return null;
-    }
-
     private static TextBlock SectionHeader(string text) => new()
     {
         Text = text,
@@ -348,15 +577,24 @@ public sealed class SettingsDialog
             panel.Children.Add(child);
         }
 
-        return new Border
+        var border = new Border
         {
             Child = panel,
             Padding = new Thickness(12),
             CornerRadius = new CornerRadius(6),
             BorderThickness = new Thickness(1),
-            BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
-            Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
         };
+        void Paint()
+        {
+            var dark = border.ActualTheme == ElementTheme.Dark;
+            border.Background = AppAccent.PaneBrush(dark);
+            border.BorderBrush = AppAccent.BorderBrush(dark);
+        }
+
+        border.Loaded += (_, _) => Paint();
+        border.ActualThemeChanged += (_, _) => Paint();
+        Paint();
+        return border;
     }
 
     private UIElement BuildGeneral()
@@ -375,7 +613,7 @@ public sealed class SettingsDialog
 
             var theme = (ThemePreference)_theme.SelectedIndex;
             _applyTheme(theme);
-            _dialog.RequestedTheme = _currentTheme();
+            _root.RequestedTheme = ToElementTheme(theme);
         };
 
         var browse = new Button { Content = "Browse" };
@@ -643,7 +881,7 @@ public sealed class SettingsDialog
     /// <summary>Green/red detection status, blue download link, and update notice colors for the current Light/Dark theme.</summary>
     private void ApplyDependencyColors()
     {
-        var dark = (_depStatus.XamlRoot is null ? _currentTheme() : _depStatus.ActualTheme) == ElementTheme.Dark;
+        var dark = _root.ActualTheme == ElementTheme.Dark;
         _depStatus.Foreground = _depFound
             ? (dark ? Rgb(0x3F, 0xCE, 0x4E) : Rgb(0x00, 0x7F, 0x25))
             : (dark ? Rgb(0xFF, 0x93, 0xA2) : Rgb(0xD6, 0x07, 0x00));
@@ -790,17 +1028,20 @@ public sealed class SettingsDialog
         r.SdhSubtitleRegex = _sdhRegex.Text.Trim();
     }
 
-    private void OnSaveClick(ContentDialog sender, ContentDialogButtonClickEventArgs args)
+    private void TrySave()
     {
         ReadControlsIntoDraft();
         var error = _draft.Rules.ValidateRegexes();
         if (error is not null)
         {
-            args.Cancel = true;
             _rulesError.Text = error;
             _rulesError.Visibility = Visibility.Visible;
             _tabs.SelectedIndex = (int)SettingsTab.Rules;
+            return;
         }
+
+        _saved = true;
+        Close();
     }
 
 
@@ -814,7 +1055,7 @@ public sealed class SettingsDialog
     {
         var picker = new FolderPicker { SuggestedStartLocation = PickerLocationId.ComputerFolder };
         picker.FileTypeFilter.Add("*");
-        InitializeWithWindow.Initialize(picker, _owner);
+        InitializeWithWindow.Initialize(picker, _hwnd);
         var folder = await picker.PickSingleFolderAsync();
         return folder?.Path;
     }
@@ -823,7 +1064,7 @@ public sealed class SettingsDialog
     {
         var picker = new FileOpenPicker { SuggestedStartLocation = PickerLocationId.ComputerFolder };
         picker.FileTypeFilter.Add(".exe");
-        InitializeWithWindow.Initialize(picker, _owner);
+        InitializeWithWindow.Initialize(picker, _hwnd);
         var file = await picker.PickSingleFileAsync();
         return file?.Path;
     }

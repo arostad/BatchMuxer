@@ -19,15 +19,21 @@ internal static class DialogButtonStandard
         dialog.LayoutUpdated += OnLayoutUpdated;
         dialog.Opened -= OnOpened;
         dialog.Opened += OnOpened;
+        dialog.ActualThemeChanged -= OnThemeChanged;
+        dialog.ActualThemeChanged += OnThemeChanged;
     }
 
     private static void OnLayoutUpdated(object? sender, object args)
     {
-        if (sender is ContentDialog d && FindCommandSpace(d) is Grid command
-            && command.ColumnDefinitions.Count == 5
-            && command.ColumnDefinitions[0].Width.IsStar)
+        if (sender is ContentDialog d)
         {
-            Apply(d);
+            ApplyChrome(d);
+            if (FindCommandSpace(d) is Grid command
+                && command.ColumnDefinitions.Count == 5
+                && command.ColumnDefinitions[0].Width.IsStar)
+            {
+                Apply(d);
+            }
         }
     }
 
@@ -51,8 +57,28 @@ internal static class DialogButtonStandard
         }
     }
 
+    public static void Recolor(ContentDialog dialog, ElementTheme? theme = null)
+    {
+        var resolved = theme ?? (dialog.RequestedTheme == ElementTheme.Default ? dialog.ActualTheme : dialog.RequestedTheme);
+        foreach (var name in new[] { "Container", "LayoutRoot", "BackgroundElement", "ContentScrollViewer" })
+        {
+            if (FindNamedInDialog(dialog, name) is FrameworkElement part)
+            {
+                part.RequestedTheme = resolved;
+            }
+        }
+
+        ApplyChrome(dialog);
+        if (FindCommandSpace(dialog) is Grid command)
+        {
+            ApplyFooterBrush(command, dialog);
+        }
+    }
+
     public static void Apply(ContentDialog dialog)
     {
+        ApplyChrome(dialog);
+
         if (FindCommandSpace(dialog) is not Grid command)
         {
             return;
@@ -135,28 +161,153 @@ internal static class DialogButtonStandard
         rightmost.Foreground = new SolidColorBrush(Microsoft.UI.Colors.Black);
         command.Padding = new Thickness(24, 16, 24, 16);
         ApplyFooterBrush(command, dialog);
-        dialog.ActualThemeChanged -= OnThemeChanged;
-        dialog.ActualThemeChanged += OnThemeChanged;
     }
 
     private static void OnThemeChanged(FrameworkElement sender, object args)
     {
-        if (sender is ContentDialog dialog && FindCommandSpace(dialog) is Grid command)
+        if (sender is ContentDialog dialog)
         {
-            ApplyFooterBrush(command, dialog);
+            ApplyChrome(dialog);
+            if (FindCommandSpace(dialog) is Grid command)
+            {
+                ApplyFooterBrush(command, dialog);
+            }
         }
+    }
+
+    private static bool IsDark(ContentDialog dialog) =>
+        (dialog.RequestedTheme == ElementTheme.Default ? dialog.ActualTheme : dialog.RequestedTheme) != ElementTheme.Light;
+
+    private static void ApplyChrome(ContentDialog dialog)
+    {
+        var dark = IsDark(dialog);
+        var body = AppAccent.BodyBrush(dark);
+        var border = AppAccent.BorderBrush(dark);
+
+        dialog.Background = body;
+        dialog.BorderBrush = border;
+        dialog.Resources["ContentDialogBackground"] = body;
+        dialog.Resources["ContentDialogBorderBrush"] = border;
+        dialog.Resources["ContentDialogBorderThemeBrush"] = border;
+
+        if (FindBackgroundElement(dialog) is Border background)
+        {
+            background.Background = body;
+            background.BorderBrush = border;
+        }
+
+        if (FindNamedInDialog(dialog, "ContentScrollViewer") is ScrollViewer scroller)
+        {
+            scroller.Background = body;
+            if (scroller.Content is Grid overlay)
+            {
+                overlay.Background = body;
+                overlay.BorderBrush = border;
+            }
+            else if (scroller.Content is Border overlayBorder)
+            {
+                overlayBorder.Background = body;
+                overlayBorder.BorderBrush = border;
+            }
+        }
+
+        PaintPanes(dialog.Content as DependencyObject, border);
+    }
+
+    /// <summary>
+    /// Inner lists, detail panes, and their frames keep their own fills and use the window border, whether or not
+    /// the dialog's root content is a ScrollViewer.
+    /// </summary>
+    private static void PaintPanes(DependencyObject? node, Brush border)
+    {
+        if (node is null or Button)
+        {
+            return;
+        }
+
+        if (node is ScrollViewer viewer)
+        {
+            if (viewer.Parent is Border frame)
+            {
+                frame.BorderBrush = border;
+            }
+        }
+        else if (node is ListViewBase list)
+        {
+            if (list.Parent is Border frame)
+            {
+                frame.BorderBrush = border;
+            }
+        }
+
+        if (node is Panel panel)
+        {
+            foreach (var child in panel.Children)
+            {
+                if (child is DependencyObject item)
+                {
+                    PaintPanes(item, border);
+                }
+            }
+
+            return;
+        }
+
+        if (node is Border wrapper)
+        {
+            PaintPanes(wrapper.Child, border);
+            return;
+        }
+
+        if (node is ContentControl host && host.Content is DependencyObject hosted)
+        {
+            PaintPanes(hosted, border);
+        }
+    }
+
+    private static Border? FindBackgroundElement(ContentDialog dialog)
+    {
+        if (dialog.Content is DependencyObject content)
+        {
+            for (var parent = VisualTreeHelper.GetParent(content); parent is not null; parent = VisualTreeHelper.GetParent(parent))
+            {
+                if (parent is Border background && background.Name == "BackgroundElement")
+                {
+                    return background;
+                }
+            }
+        }
+
+        return FindNamedInDialog(dialog, "BackgroundElement") as Border;
     }
 
     private static void ApplyFooterBrush(Grid command, ContentDialog dialog)
     {
-        var dark = dialog.ActualTheme != ElementTheme.Light;
-        command.Background = new SolidColorBrush(dark
-            ? Windows.UI.Color.FromArgb(255, 32, 32, 32)
-            : Windows.UI.Color.FromArgb(255, 243, 243, 243));
-        command.BorderBrush = new SolidColorBrush(dark
-            ? Windows.UI.Color.FromArgb(255, 26, 26, 26)
-            : Windows.UI.Color.FromArgb(255, 229, 229, 229));
+        var dark = IsDark(dialog);
+        command.Background = AppAccent.FooterBrush(dark);
+        command.BorderBrush = AppAccent.FooterBorderBrush(dark);
         command.BorderThickness = new Thickness(0, 1, 0, 0);
+    }
+
+    private static DependencyObject? FindNamedInDialog(ContentDialog dialog, string name)
+    {
+        if (FindNamed(dialog, name) is { } direct)
+        {
+            return direct;
+        }
+
+        if (dialog.XamlRoot is { } root)
+        {
+            foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(root))
+            {
+                if (popup.Child is { } child && FindNamed(child, name) is { } found && PopupBelongsTo(dialog, child))
+                {
+                    return found;
+                }
+            }
+        }
+
+        return null;
     }
 
     private static Grid? FindCommandSpace(ContentDialog dialog)
@@ -170,26 +321,70 @@ internal static class DialogButtonStandard
         {
             foreach (var popup in VisualTreeHelper.GetOpenPopupsForXamlRoot(root))
             {
-                if (popup.Child is { } child && FindNamed(child, "CommandSpace") is Grid found)
+                if (popup.Child is { } child && FindNamed(child, "CommandSpace") is Grid found && PopupBelongsTo(dialog, child))
                 {
-                    // Only use a popup that belongs to this dialog.
-                    for (DependencyObject? n = child; n is not null; n = VisualTreeHelper.GetParent(n))
-                    {
-                        if (ReferenceEquals(n, dialog))
-                        {
-                            return found;
-                        }
-                    }
-
-                    if (dialog.Title is string title && FindText(child, title))
-                    {
-                        return found;
-                    }
+                    return found;
                 }
             }
         }
 
         return null;
+    }
+
+    private static bool PopupBelongsTo(ContentDialog dialog, DependencyObject popupChild)
+    {
+        if (dialog.Content is DependencyObject content && Contains(popupChild, content))
+        {
+            return true;
+        }
+
+        for (var node = popupChild; node is not null; node = VisualTreeHelper.GetParent(node))
+        {
+            if (ReferenceEquals(node, dialog))
+            {
+                return true;
+            }
+        }
+
+        return dialog.Title is string title && FindText(popupChild, title);
+    }
+
+    private static bool Contains(DependencyObject root, DependencyObject target)
+    {
+        if (ReferenceEquals(root, target))
+        {
+            return true;
+        }
+
+        var count = VisualTreeHelper.GetChildrenCount(root);
+        for (var i = 0; i < count; i++)
+        {
+            if (Contains(VisualTreeHelper.GetChild(root, i), target))
+            {
+                return true;
+            }
+        }
+
+        if (root is Panel panel)
+        {
+            foreach (var child in panel.Children)
+            {
+                if (child is DependencyObject item && Contains(item, target))
+                {
+                    return true;
+                }
+            }
+        }
+        else if (root is ContentControl host && host.Content is DependencyObject hosted)
+        {
+            return Contains(hosted, target);
+        }
+        else if (root is Border border && border.Child is DependencyObject inner)
+        {
+            return Contains(inner, target);
+        }
+
+        return false;
     }
 
     private static bool FindText(DependencyObject root, string text)

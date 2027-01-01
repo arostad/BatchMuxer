@@ -30,10 +30,14 @@ internal sealed class LoadWarningsDialog
         {
             Content = body,
             XamlRoot = root,
-            RequestedTheme = themeSource.ActualTheme,
+            RequestedTheme = themeSource.RequestedTheme,
         };
         _dialog.Opened += (_, _) => _pendingOpened?.Invoke();
         _dialog.ActualThemeChanged += (_, _) => _pendingTheme?.Invoke();
+        body.ActualThemeChanged += (_, _) => _pendingTheme?.Invoke();
+        AppAccent.FollowLiveTheme(body);
+        AppAccent.LiveThemeChanged += OnLiveTheme;
+        _dialog.Closed += (_, _) => AppAccent.LiveThemeChanged -= OnLiveTheme;
         _dialog.Resources["ContentDialogMinWidth"] = 1040.0;
         _dialog.Resources["ContentDialogMaxWidth"] = 1100.0;
         _dialog.Resources["ContentDialogMaxHeight"] = 820.0;
@@ -42,8 +46,18 @@ internal sealed class LoadWarningsDialog
 
     public Task<ContentDialogResult> ShowAsync() => AppAccent.ShowDialogAsync(_dialog).AsTask();
 
+    private void OnLiveTheme() => _pendingTheme?.Invoke();
 
-    private bool Dark => (_dialog?.ActualTheme ?? _themeSource.ActualTheme) != ElementTheme.Light;
+
+    private bool Dark
+    {
+        get
+        {
+            var source = _dialog ?? _themeSource;
+            var theme = source.RequestedTheme == ElementTheme.Default ? source.ActualTheme : source.RequestedTheme;
+            return theme != ElementTheme.Light;
+        }
+    }
 
     private static SolidColorBrush Brush(string hex)
     {
@@ -132,19 +146,23 @@ internal sealed class LoadWarningsDialog
         void Paint()
         {
             var dark = Dark;
-            frame.BorderBrush = Brush(dark ? "#3F3F3F" : "#E2E2E2");
-            leftHost.BorderBrush = Brush(dark ? "#3F3F3F" : "#E2E2E2");
-            leftHost.Background = Brush(dark ? "#2A2A2A" : "#F6F6F6");
-            detailScroll.Background = Brush(dark ? "#333333" : "#FFFFFF");
-            footer.Background = Brush(dark ? "#202020" : "#F3F3F3");
-            footer.BorderBrush = Brush(dark ? "#2A2A2A" : "#E5E5E5");
+            frame.BorderBrush = AppAccent.BorderBrush(dark);
+            leftHost.BorderBrush = AppAccent.BorderBrush(dark);
+            leftHost.Background = Brush(dark ? "#2A2A2A" : "#E9E9E9");
+            detailScroll.Background = Brush(dark ? "#333333" : "#F7F7F7");
+            footer.Background = AppAccent.FooterBrush(dark);
+            footer.BorderBrush = AppAccent.FooterBorderBrush(dark);
             if (_subtitle is not null)
             {
                 _subtitle.Foreground = Brush(dark ? "#C8C8C8" : "#5E5E5E");
             }
-            if (_selected is { } w)
+
+            var keep = _selected;
+            BuildList();
+            if (keep is not null)
             {
-                ShowDetail(w);
+                var index = _order.IndexOf(keep);
+                Select(index >= 0 ? keep : _order[0]);
             }
         }
 
