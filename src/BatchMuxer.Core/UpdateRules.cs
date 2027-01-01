@@ -208,9 +208,12 @@ public static partial class UpdateRules
     public static bool IsTrustedUri(Uri? uri) =>
         uri is not null
         && uri.IsAbsoluteUri
-        && string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
-        && TrustedHosts.Contains(uri.IdnHost)
-        && string.IsNullOrEmpty(uri.UserInfo);
+        && string.IsNullOrEmpty(uri.UserInfo)
+        && ((string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+             && TrustedHosts.Contains(uri.IdnHost))
+            || (LocalUpdateBaseUrl() is not null
+                && string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+                && uri.IsLoopback));
 
     /// <summary>Cache-busting query so neither the Worker cache nor a proxy serves a stale version.</summary>
     public static string CacheBust(string url, long unixMilliseconds) =>
@@ -221,7 +224,34 @@ public static partial class UpdateRules
     public static string AssetName(InstallMode mode, AppVersion version) =>
         mode == InstallMode.Installed ? InstallerAssetName(version) : PortableAssetName;
 
-    public static string AssetUrl(InstallMode mode, AppVersion version) => ReleaseBaseUrl + AssetName(mode, version);
+    /// <summary>
+    /// Dev-only local update source. When BATCHMUXER_UPDATE_BASE_URL is an http://127.0.0.1 or http://localhost URL,
+    /// version checks and downloads use it instead of the Worker and GitHub. Ignored otherwise, so normal use is unchanged.
+    /// </summary>
+    public const string UpdateBaseUrlEnvVar = "BATCHMUXER_UPDATE_BASE_URL";
+
+    public static string? LocalUpdateBaseUrl()
+    {
+        var value = Environment.GetEnvironmentVariable(UpdateBaseUrlEnvVar)?.Trim();
+        if (string.IsNullOrEmpty(value) || !Uri.TryCreate(value, UriKind.Absolute, out var uri))
+        {
+            return null;
+        }
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+            || !(uri.IsLoopback)
+            || !string.IsNullOrEmpty(uri.UserInfo))
+        {
+            return null;
+        }
+
+        var text = uri.AbsoluteUri;
+        return text.EndsWith('/') ? text : text + "/";
+    }
+
+    public static string EffectiveReleaseBaseUrl => LocalUpdateBaseUrl() ?? ReleaseBaseUrl;
+
+    public static string AssetUrl(InstallMode mode, AppVersion version) => EffectiveReleaseBaseUrl + AssetName(mode, version);
 
     public static string ChecksumUrl(InstallMode mode, AppVersion version) => AssetUrl(mode, version) + ".sha256";
 
@@ -387,7 +417,10 @@ public sealed class UpdateClient : IDisposable
         var counted = countState is null || UpdateRules.IsCountedCheck(countState.GetLastCountedLocalDate(), now);
         var workerUrl = UpdateRules.WorkerCheckUrl(counted);
         string? lastError = null;
-        foreach (var (url, source) in new[] { (workerUrl, "update server"), (UpdateRules.GitHubVersionUrl, "GitHub Releases") })
+        var sources = UpdateRules.LocalUpdateBaseUrl() is { } localBase
+            ? new[] { (localBase + "version.txt", "local test server") }
+            : new[] { (workerUrl, "update server"), (UpdateRules.GitHubVersionUrl, "GitHub Releases") };
+        foreach (var (url, source) in sources)
         {
             try
             {
