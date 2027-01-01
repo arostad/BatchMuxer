@@ -61,6 +61,8 @@ Both downloads are digitally signed. SHA-256 checksums are included with the [la
 - **Installer.** Get the `BatchMuxer-Installer-v<version>.exe` file from the [latest release](https://github.com/arostad/BatchMuxer/releases/latest). It installs for the current Windows user without administrator rights.
 - **Portable.** Download [BatchMuxer-Portable.exe](https://github.com/arostad/BatchMuxer/releases/download/latest/BatchMuxer-Portable.exe) to run BatchMuxer without installing it.
 
+If you're on 1.2.1, download 1.2.2 manually once. 1.2.1 can't update itself in the app.
+
 ## Requirements
 
 - Windows 10 version 2004 (build 19041) or later, or Windows 11, x64.

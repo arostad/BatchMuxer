@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
-using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using BatchMuxer.Core;
 
@@ -410,116 +409,15 @@ internal static class UpdateHelper
     internal static bool SignatureAccepted(string path)
     {
         var self = Environment.ProcessPath;
-        var helperSigned = self is not null && SignatureState(self) != SignatureKind.Unsigned;
-        var state = SignatureState(path);
-        if (state == SignatureKind.Unsigned && !helperSigned)
+        var helperSigned = self is not null && AuthenticodeSignature.Classify(self) != AuthenticodeSignature.Kind.Unsigned;
+        var state = AuthenticodeSignature.Classify(path);
+        if (state == AuthenticodeSignature.Kind.Unsigned && !helperSigned)
         {
             return true;
         }
 
-        return state == SignatureKind.AndrewRostad;
+        return state == AuthenticodeSignature.Kind.AndrewRostad;
     }
-
-    private enum SignatureKind { Unsigned, AndrewRostad, Other }
-
-    private static SignatureKind SignatureState(string path)
-    {
-        if (!WinVerifyTrustOk(path))
-        {
-            try
-            {
-                using var cert = X509CertificateLoader.LoadCertificateFromFile(path);
-                return cert is null ? SignatureKind.Unsigned : SignatureKind.Other;
-            }
-            catch (CryptographicException)
-            {
-                return SignatureKind.Unsigned;
-            }
-        }
-
-        try
-        {
-            using var cert = new X509Certificate2(X509CertificateLoader.LoadCertificateFromFile(path));
-            var name = cert.GetNameInfo(X509NameType.SimpleName, false);
-            return string.Equals(name, "Andrew Rostad", StringComparison.Ordinal) ? SignatureKind.AndrewRostad : SignatureKind.Other;
-        }
-        catch (CryptographicException)
-        {
-            return SignatureKind.Other;
-        }
-    }
-
-    private static bool WinVerifyTrustOk(string path)
-    {
-        var fileInfo = new WINTRUST_FILE_INFO
-        {
-            cbStruct = (uint)Marshal.SizeOf<WINTRUST_FILE_INFO>(),
-            pcwszFilePath = path,
-        };
-        var pFile = Marshal.AllocHGlobal(Marshal.SizeOf<WINTRUST_FILE_INFO>());
-        var pData = IntPtr.Zero;
-        try
-        {
-            Marshal.StructureToPtr(fileInfo, pFile, false);
-            var data = new WINTRUST_DATA
-            {
-                cbStruct = (uint)Marshal.SizeOf<WINTRUST_DATA>(),
-                dwUIChoice = 2, // WTD_UI_NONE
-                fdwRevocationChecks = 0,
-                dwUnionChoice = 1, // WTD_CHOICE_FILE
-                pFile = pFile,
-                dwStateAction = 1, // WTD_STATEACTION_VERIFY
-                dwProvFlags = 0,
-            };
-            pData = Marshal.AllocHGlobal(Marshal.SizeOf<WINTRUST_DATA>());
-            Marshal.StructureToPtr(data, pData, false);
-            var action = new Guid("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
-            var result = WinVerifyTrust(IntPtr.Zero, ref action, pData);
-            data = Marshal.PtrToStructure<WINTRUST_DATA>(pData);
-            data.dwStateAction = 2; // WTD_STATEACTION_CLOSE
-            Marshal.StructureToPtr(data, pData, false);
-            WinVerifyTrust(IntPtr.Zero, ref action, pData);
-            return result == 0;
-        }
-        finally
-        {
-            Marshal.FreeHGlobal(pFile);
-            if (pData != IntPtr.Zero)
-            {
-                Marshal.FreeHGlobal(pData);
-            }
-        }
-    }
-
-    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-    private struct WINTRUST_FILE_INFO
-    {
-        public uint cbStruct;
-        public string pcwszFilePath;
-        public IntPtr hFile;
-        public IntPtr pgKnownSubject;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    private struct WINTRUST_DATA
-    {
-        public uint cbStruct;
-        public IntPtr pPolicyCallbackData;
-        public IntPtr pSIPClientData;
-        public uint dwUIChoice;
-        public uint fdwRevocationChecks;
-        public uint dwUnionChoice;
-        public IntPtr pFile;
-        public uint dwStateAction;
-        public IntPtr hWVTStateData;
-        public IntPtr pwszURLReference;
-        public uint dwProvFlags;
-        public uint dwUIContext;
-        public IntPtr pSignatureSettings;
-    }
-
-    [DllImport("wintrust.dll", ExactSpelling = true)]
-    private static extern int WinVerifyTrust(IntPtr hwnd, ref Guid action, IntPtr data);
 
     private static void CopyDirectory(string source, string destination)
     {

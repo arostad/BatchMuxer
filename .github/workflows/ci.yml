@@ -178,6 +178,21 @@ jobs:
           }
           if ($failed) { throw "Installer or portable exe is not validly signed by CN=Andrew Rostad with a timestamp." }
 
+      - name: Check updater signature test against signed files (main pushes only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        shell: pwsh
+        run: |
+          # The updater accepts an update only when its own signer check returns AndrewRostad.
+          # Run that check on the just-signed app exe, installer, and portable exe; fail if any is not Andrew.
+          $files = @(
+            (Resolve-Path artifacts/publish/BatchMuxer.App.exe).Path,
+            (Resolve-Path "artifacts/release/BatchMuxer-Installer-v$env:RELEASE_VERSION.exe").Path,
+            (Resolve-Path artifacts/release/BatchMuxer-Portable.exe).Path
+          )
+          $env:BATCHMUXER_SIGNED_FIXTURES = $files -join ';'
+          dotnet test BatchMuxer.sln -c Release -p:Platform=x64 --no-build --filter FullyQualifiedName~SignedReleaseBinariesAreAndrewRostad --logger "console;verbosity=detailed"
+          if ($LASTEXITCODE -ne 0) { throw 'Updater signature check did not accept the signed release files.' }
+
       - name: Write version.txt and per-file .sha256 sidecars (after signing)
         shell: pwsh
         run: |
