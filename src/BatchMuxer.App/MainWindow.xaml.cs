@@ -1,4 +1,4 @@
-﻿using System.Collections.ObjectModel;
+using System.Collections.ObjectModel;
 using System.Globalization;
 using BatchMuxer.Core;
 using Microsoft.UI;
@@ -658,11 +658,9 @@ public partial class MainWindow : Window
         if (loaded && _scan is not null)
         {
             await LookUpYearForLoadedFolderAsync(_scan);
-            await WarnAboutDoubleEpisodesAsync();
-            await WarnAboutMissingEpisodesAsync();
+            await ShowLoadWarningsAsync();
             await PromptNamedExtraSubtitlesAsync();
-            await WarnAboutChaptersAsync();
-            await ShowLanguageCorrectionSummaryAsync();
+            await PromptInconsistentChaptersAsync();
         }
     }
 
@@ -683,7 +681,7 @@ public partial class MainWindow : Window
     /// After a season loads with Include chapters on, warn when chapters are missing from some or all episodes.
     /// When chapters are inconsistent, offer to drop them from the whole season (without changing the global setting).
     /// </summary>
-    private async Task WarnAboutChaptersAsync()
+    private async Task PromptInconsistentChaptersAsync()
     {
         if (!Rules.IncludeChapters)
         {
@@ -692,7 +690,7 @@ public partial class MainWindow : Window
 
         var readable = _episodes.Where(e => e.Probe is not null).ToList();
         var report = SeasonChapterCheck.Classify(readable.Select(e => (ChapterEpisodeLabel(e), e.Probe!.ChapterEntries)));
-        if (report.Status == SeasonChapterStatus.AllPresent)
+        if (report.Status != SeasonChapterStatus.Inconsistent)
         {
             return;
         }
@@ -746,35 +744,6 @@ public partial class MainWindow : Window
             }
 
             ReplanAll();
-        }
-    }
-
-    /// <summary>
-    /// Named English extra subtitles (e.g. "Trivia") are dropped unless a custom rule keeps them. After a folder loads,
-    /// offer to add any unmatched ones to Custom track rules.
-    /// </summary>
-    private async Task WarnAboutMissingEpisodesAsync()
-    {
-        if (!_settings.WarnOnMissingEpisodes || _scan is null)
-        {
-            return;
-        }
-
-        var missing = MissingEpisodeDetector.FindMissing(_scan.Episodes);
-        if (missing.Count == 0)
-        {
-            return;
-        }
-
-        await WaitForDialogSlotAsync();
-        _dialogOpen = true;
-        try
-        {
-            await ShowMessageAsync("Missing episodes", MissingEpisodeDetector.BuildDialogText(missing));
-        }
-        finally
-        {
-            _dialogOpen = false;
         }
     }
 
@@ -1258,41 +1227,6 @@ public partial class MainWindow : Window
         }
 
         ReplanAll();
-    }
-
-    /// <summary>After a season loads, warn when a detected double episode is not close to twice a typical single episode.</summary>
-    private async Task WarnAboutDoubleEpisodesAsync()
-    {
-        var measurements = new List<EpisodeMeasurement>();
-        foreach (var item in _episodes)
-        {
-            TimeSpan? duration = item.Probe?.Container?.Properties.Duration is long ns && ns > 0
-                ? TimeSpan.FromTicks(ns / 100)
-                : null;
-            long? size = null;
-            try
-            {
-                var info = new FileInfo(item.Source.InputPath);
-                size = info.Exists ? info.Length : null;
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-            {
-            }
-
-            measurements.Add(new EpisodeMeasurement(
-                item.Source.Season,
-                item.Source.Episode,
-                item.Source.EpisodeEnd,
-                item.Source.ReleaseName,
-                duration,
-                size));
-        }
-
-        var anomalies = DoubleEpisodeValidator.FindAnomalies(measurements);
-        if (anomalies.Count > 0)
-        {
-            await ShowMessageAsync("Double episode check", DoubleEpisodeValidator.BuildDialogText(anomalies));
-        }
     }
 
     /// <summary>Quality tag filled automatically for the last loaded season, so the next season can replace it.</summary>
@@ -2660,6 +2594,20 @@ public partial class MainWindow : Window
         await about.ShowAsync();
     }
 
+
+    /// <summary>Test hook only: checks the configured update source, downloads, and applies a newer version.</summary>
+    private async Task ApplyUpdateFromTestHookAsync()
+    {
+        using var client = new UpdateClient(UpdateInstaller.CurrentVersionText);
+        var result = await client.CheckAsync(UpdateInstaller.CurrentVersionText);
+        if (!result.IsNewer || result.RemoteVersion is null)
+        {
+            return;
+        }
+
+        var staged = await UpdateInstaller.DownloadAsync(result.RemoteVersion, null, CancellationToken.None);
+        await ApplyUpdateAsync(staged);
+    }
     private async Task ApplyUpdateAsync(StagedUpdate staged)
     {
         UpdateInstaller.LaunchHelper(staged);
@@ -3130,6 +3078,57 @@ private MenuFlyout? _testQueueFlyout;
                 _ = LoadSeasonAsync(folder);
                 return "loading " + folder;
             }
+            if (command.StartsWith("warnings-select ", StringComparison.Ordinal))
+            {
+                if (_loadWarningsDialog is null)
+                {
+                    return "no warnings dialog";
+                }
+
+                if (int.TryParse(command["warnings-select ".Length..], out var wi))
+                {
+                    _loadWarningsDialog.SelectIndex(wi);
+                }
+
+                return _loadWarningsDialog.State();
+            }
+
+            if (command == "warnings-state")
+            {
+                return _loadWarningsDialog?.State() ?? "no warnings dialog";
+            }
+
+            if (command == "open-settings")
+            {
+                _ = ShowSettingsAsync(SettingsTab.General);
+                return "settings requested";
+            }
+
+            if (command == "warnings-ok")
+            {
+                _loadWarningsDialog?.CloseOk();
+                return "warnings closed";
+            }
+
+            if (command == "apply-update")
+            {
+                _ = ApplyUpdateFromTestHookAsync();
+                return "update requested";
+            }
+
+            if (command == "open-about")
+            {
+                _ = ShowAboutAsync(null);
+                return "about requested";
+            }
+
+            if (command.StartsWith("theme ", StringComparison.Ordinal))
+            {
+                var name = command["theme ".Length..].Trim();
+                ApplyTheme(name.Equals("light", StringComparison.OrdinalIgnoreCase) ? ThemePreference.Light : ThemePreference.Dark);
+                return "theme " + name;
+            }
+
             if (command == "queue-menu-close")
             {
                 _testQueueFlyout?.Hide();
@@ -3153,56 +3152,121 @@ private MenuFlyout? _testQueueFlyout;
         ((Microsoft.UI.Xaml.Automation.Provider.IInvokeProvider)peer).Invoke();
     }
 
-    /// <summary>One summary per season of undefined-language tracks that were treated as English.</summary>
-    private async Task ShowLanguageCorrectionSummaryAsync()
+    private LoadWarningsDialog? _loadWarningsDialog;
+
+    /// <summary>
+    /// One warnings window after a season loads, replacing the separate missing-episodes, no-chapters,
+    /// double-episode, and undefined-language popups. Shown only when there is at least one warning.
+    /// </summary>
+    private async Task ShowLoadWarningsAsync()
     {
-        if (_languageCorrections.Count == 0 || _dialogOpen)
+        if (_scan is null)
         {
             return;
         }
 
-        var lines = new List<string>();
-        var verified = _languageCorrections.Where(c => c.VerifiedFromText).ToList();
-        var guessed = _languageCorrections.Where(c => !c.VerifiedFromText).ToList();
-        if (verified.Count > 0)
+        var language = new List<LanguageWarningSource>();
+        foreach (var c in _languageCorrections)
         {
-            lines.Add("Verified from subtitle text:");
-            foreach (var group in verified.GroupBy(c => (c.TrackType, Name: c.TrackName ?? "", c.Note)))
-            {
-                var episodes = string.Join(", ", group.Select(c => c.EpisodeLabel).Distinct());
-                var name = string.IsNullOrWhiteSpace(group.Key.Name) ? "(no track name)" : group.Key.Name;
-                lines.Add("  " + group.Key.TrackType + " " + (char)34 + name + (char)34 + ": " + group.Key.Note + " (" + group.Count() + (group.Count() == 1 ? " track" : " tracks") + ": " + episodes + ")");
-            }
-
-            lines.Add("");
+            var item = _episodes.FirstOrDefault(e => e.Label == c.EpisodeLabel && e.Probe?.Tracks.Any(tr => tr.Id == c.TrackId) == true)
+                ?? _episodes.FirstOrDefault(e => e.Probe?.Tracks.Any(tr => tr.Id == c.TrackId && tr.LanguageInferenceNote == c.Note) == true);
+            language.Add(new LanguageWarningSource(c, DescribeLanguageAction(item, c), c.EpisodeLabel));
         }
 
-        if (guessed.Count > 0)
+        var missing = _settings.WarnOnMissingEpisodes ? MissingEpisodeDetector.FindMissing(_scan.Episodes) : [];
+
+        var measurements = new List<EpisodeMeasurement>();
+        foreach (var item in _episodes)
         {
-            lines.Add("Guessed from track name, check after muxing:");
-            foreach (var group in guessed.GroupBy(c => (c.TrackType, Name: c.TrackName ?? "")))
+            TimeSpan? duration = item.Probe?.Container?.Properties.Duration is long ns && ns > 0
+                ? TimeSpan.FromTicks(ns / 100)
+                : null;
+            long? size = null;
+            try
             {
-                var episodes = string.Join(", ", group.Select(c => c.EpisodeLabel).Distinct());
-                var name = string.IsNullOrWhiteSpace(group.Key.Name) ? "(no track name)" : group.Key.Name;
-                lines.Add("  " + group.Key.TrackType + " " + (char)34 + name + (char)34 + " (" + group.Count() + (group.Count() == 1 ? " track" : " tracks") + ": " + episodes + ")");
+                var info = new FileInfo(item.Source.InputPath);
+                size = info.Exists ? info.Length : null;
             }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+
+            measurements.Add(new EpisodeMeasurement(item.Source.Season, item.Source.Episode, item.Source.EpisodeEnd, item.Source.ReleaseName, duration, size));
         }
 
-        var dialog = new ContentDialog
+        var doubles = DoubleEpisodeValidator.FindAnomalies(measurements);
+
+        SeasonChapterReport? chapters = null;
+        if (Rules.IncludeChapters)
         {
-            Title = "Undefined language treated as English",
-            Content = new ScrollViewer
-            {
-                Content = new TextBlock { Text = string.Join(Environment.NewLine, lines).Trim(), TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true },
-                MaxHeight = 480,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-            },
-            CloseButtonText = "OK",
-            XamlRoot = RootGrid.XamlRoot,
-            RequestedTheme = RootGrid.ActualTheme,
-        };
-        await AppAccent.ShowDialogAsync(dialog);
+            var readable = _episodes.Where(e => e.Probe is not null).ToList();
+            chapters = SeasonChapterCheck.Classify(readable.Select(e => (ChapterEpisodeLabel(e), e.Probe!.ChapterEntries)));
+        }
+
+        var seasons = _episodes.Select(e => e.Source.Season).Where(s => s is not null).Distinct().ToList();
+        var report = LoadWarningBuilder.Build(
+            ShowBox.Text,
+            YearBox.Text,
+            seasons.Count == 1 ? seasons[0] : null,
+            _episodes.Count,
+            language,
+            missing,
+            chapters,
+            doubles);
+        if (report.Count == 0)
+        {
+            return;
+        }
+
+        await WaitForDialogSlotAsync();
+        _dialogOpen = true;
+        try
+        {
+            var dialog = new LoadWarningsDialog(report, RootGrid.XamlRoot, RootGrid);
+            _loadWarningsDialog = dialog;
+            await dialog.ShowAsync();
+        }
+        catch (Exception ex) when (ex is System.Runtime.InteropServices.COMException or InvalidOperationException)
+        {
+        }
+        finally
+        {
+            _loadWarningsDialog = null;
+            _dialogOpen = false;
+        }
     }
+
+    /// <summary>What the planner did with an undefined-language track, e.g. "Set language to English; renamed SDH; hearing-impaired flag on".</summary>
+    private static string DescribeLanguageAction(EpisodeItem? item, LanguageCorrection c)
+    {
+        var planned = item?.Plan?.After.FirstOrDefault(a => a.SourceId == c.TrackId);
+        if (planned is null)
+        {
+            var dropped = item?.Plan?.Before.FirstOrDefault(b => b.SourceId == c.TrackId && b.Status == TrackStatus.Dropped);
+            return dropped is null ? "Set language to English" : "Treated as English, but the track is dropped" + (string.IsNullOrWhiteSpace(dropped.DropReason) ? "" : $" ({dropped.DropReason})");
+        }
+
+        var source = item!.Probe?.Tracks.FirstOrDefault(tr => tr.Id == c.TrackId);
+        var parts = new List<string> { "Set language to English" };
+        var sourceName = string.IsNullOrEmpty(source?.Properties.TrackName) ? null : source!.Properties.TrackName;
+        if (!string.Equals(sourceName, planned.Name, StringComparison.Ordinal))
+        {
+            parts.Add(string.IsNullOrEmpty(planned.Name) ? "removed track name" : $"renamed {planned.Name}");
+        }
+
+        if (planned.HearingImpaired && source?.Properties.FlagHearingImpaired != true)
+        {
+            parts.Add("hearing-impaired flag on");
+        }
+
+        if (planned.Forced && source?.Properties.ForcedTrack != true)
+        {
+            parts.Add("forced flag on");
+        }
+
+        return string.Join("; ", parts);
+    }
+
     private void JobQueueList_RightTapped(object sender, RightTappedRoutedEventArgs e)
     {
         if (ContainerFromSource<ListViewItem>(e.OriginalSource, JobQueueList) is not { } container

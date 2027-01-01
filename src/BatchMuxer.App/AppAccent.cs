@@ -50,6 +50,7 @@ internal static partial class AppAccent
         {
             Attach(content);
         }
+        DialogButtonStandard.Attach(dialog);
         return dialog.ShowAsync();
     }
 
