@@ -28,7 +28,7 @@ jobs:
         run: dotnet build BatchMuxer.sln -c Release -p:Platform=x64
 
       - name: Test
-        run: dotnet test BatchMuxer.sln -c Release -p:Platform=x64 --no-build
+        run: dotnet test BatchMuxer.sln -c Release -p:Platform=x64 --no-build --filter "FullyQualifiedName!~SignedReleaseBinariesAreAndrewRostad"
 
       - name: Publish win-x64
         run: dotnet publish src/BatchMuxer.App/BatchMuxer.App.csproj -c Release -r win-x64 -p:Platform=x64 --self-contained true -p:DebugType=none -o artifacts/publish
@@ -190,6 +190,7 @@ jobs:
             (Resolve-Path artifacts/release/BatchMuxer-Portable.exe).Path
           )
           $env:BATCHMUXER_SIGNED_FIXTURES = $files -join ';'
+          $env:BATCHMUXER_REQUIRE_SIGNED_FIXTURES = '1'
           dotnet test BatchMuxer.sln -c Release -p:Platform=x64 --no-build --filter FullyQualifiedName~SignedReleaseBinariesAreAndrewRostad --logger "console;verbosity=detailed"
           if ($LASTEXITCODE -ne 0) { throw 'Updater signature check did not accept the signed release files.' }
 

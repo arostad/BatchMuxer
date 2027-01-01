@@ -71,6 +71,19 @@ public class AuthenticodeSignatureTests
         var list = Environment.GetEnvironmentVariable("BATCHMUXER_SIGNED_FIXTURES");
         if (string.IsNullOrWhiteSpace(list))
         {
+            // The post-signing CI step sets this so a missing fixture list fails instead of passing unchecked.
+            if (Environment.GetEnvironmentVariable("BATCHMUXER_REQUIRE_SIGNED_FIXTURES") == "1")
+            {
+                Assert.Fail("BATCHMUXER_SIGNED_FIXTURES is required but was not set.");
+            }
+
+            // GitHub Actions sets CI=true. The ordinary Test step runs before signing and excludes this test;
+            // any other CI run of it must have the signed fixtures.
+            if (Environment.GetEnvironmentVariable("CI") == "true")
+            {
+                Assert.Fail("BATCHMUXER_SIGNED_FIXTURES is required in CI but was not set.");
+            }
+
             return;
         }
 
